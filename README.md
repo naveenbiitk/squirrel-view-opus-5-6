@@ -28,7 +28,7 @@ It is adapted from **Squirrel View** ([bobbercheng/squirrel-view-opus-5-6](https
 ## How it is made
 
 1. **Set and props**: Python/NumPy scripts and Blender node trees make the house with its porch, hall and cat bed, the yard under 17 cm of snow, trees, shrubs, the street and the neighbours' houses; 3,200 Christmas lights as real emissive bulbs on wires; snowman, reindeer, candy canes, sled, two Christmas trees, glass ornaments, the cat flap and a car; and the cat's forelimbs with 140,000 hairs each, its whiskers, chest and tail.
-2. **Performance**: `film.py` bakes the cat's 30 seconds as one continuous take: eye path, gaze, focus, pupil, eyelids, forelimbs and footfalls, the prints it leaves in the snow, the ornament and the flap. `check.py` then checks the bake with numbers: the eye never enters anything solid, every footfall is on its surface, speeds and stride rates are a cat's, the leap is a free fall.
+2. **Performance**: `film.py` bakes the cat's 30 seconds as one continuous take: eye path, gaze, focus, pupil, eyelids, forelimbs and footfalls, the prints it leaves in the snow, the ornament and the flap. `check.py` then checks the bake with numbers: the eye keeps clear of walls, posts, rail, door, steps, snow and the things in the yard, every footfall is on its surface, the paw really touches the ornament, speeds and stride rates are a cat's, the leap is a free fall.
 3. **Picture**: Blender's Cycles path tracer renders each frame from that eye with a 100° fisheye lens, depth of field and motion blur. The lights are the light: the bulbs colour the snow and turn into discs when out of focus. Prints appear in the snow as the paws make them. Output is linear EXR.
 4. **Finish**: `post.py` averages out render noise along the known camera path, then adds the falling snow (in world space, lit by the bulbs, the street lamp and the headlights, hidden by what is in front of it, kept out from under roofs), the powder the cat throws up, its breath, halation round the lights, eyelids, tone curve and grain.
 5. **Sound**: `audio.py` synthesises the whole track from the same baked performance: paws in powder and on wood, the purr, the flap's clack, the ornament's glass, the car and the dog, the hush of snowfall, and *Silent Night* (Gruber, 1818) from a radio indoors.
@@ -50,7 +50,7 @@ The picture is the long step. How long is not known yet: the squirrel film took 
 
 `render.py` renders at most 50 frames per Blender process and checks every frame for black holes (in long runs of the squirrel film, Cycles sometimes drew the limbs as black shapes). If it finds one, it throws that run away and `make.sh` starts it again.
 
-For a look before the long render, `scene.py` can make single stills, and `FILM_THUMB=320` makes Blender and `post.py` work at 320 × 180:
+For a look before the long render, `FILM_THUMB=320` makes Blender and `post.py` work at 320 × 180 on chosen frames:
 
 ```bash
 cd src; FILM_THUMB=320 blender -b -P render.py -- ../build/exr_thumb 100,200,330,560,660,740,860 0 0 0 && FILM_THUMB=320 python3 post.py ../build/exr_thumb ../build/frames_thumb 0 899 1 2
@@ -73,7 +73,7 @@ colab/pull.sh film                                                        # brin
 colab stop -s film
 ```
 
-For 4K, put `FILM_SCALE=2` in front of `bash /content/cat/colab/render.sh` (as `env FILM_SCALE=2`) and of `colab/pull.sh`. Then `./make.sh 6` turns the frames into the film.
+For 4K, put `FILM_SCALE=2` in front of `bash /content/cat/colab/render.sh` (as `env FILM_SCALE=2`) and of `colab/pull.sh`. Then `./make.sh 6` (for 4K: `FILM_SCALE=2 ./make.sh 6`) turns the frames into the film.
 
 `render.sh` skips finished frames, so after a lost session the same commands go on where it stopped, once `build/exr` has been copied to the new one. A Colab runtime accepts only one SSH connection at a time: close `pull.sh` before opening another.
 

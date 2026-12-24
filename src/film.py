@@ -62,12 +62,12 @@ def eye_path():
     tl, tf = CUE['leap'], CUE['land']; dur = tf - tl; A2 = c[r(tl)].copy(); L0 = W.LAND - HL * SLIDE; G1 = xyz(L0, float(W.snow_z(*L0)) + .20); Tf = .655; xx = np.linspace(0, dur, 4001); sl = .145; wsp = sl + (1 - sl) * ((1 - ss(.03, .34, xx)) + ss(dur - .24, dur - .02, xx))
     I = np.concatenate([[0], np.cumsum((wsp[1:] + wsp[:-1]) / 2) * (xx[1] - xx[0])]); I *= Tf / I[-1]; p = np.interp(T - tl, xx, I); v0 = (G1 - A2) / Tf + Z * .5 * G * Tf; fl = A2 + v0 * col(p) - Z * col(.5 * G * p * p); slow = np.where((T > tl) & (T < tf), np.interp(T - tl, xx, wsp * Tf / np.trapezoid(wsp, xx)), 1.)
     # --- into the powder, then the trot across the lawn
-    td = np.clip(T - tf, 0, None); s1 = LEN - .24; s = s1 * travel(CUE['trot'], CUE['orn'], .14, .16); lat = .035 * np.sin(1.9 * s + .5) * ss(.3, 1., s) * (1 - ss(s1 - 1., s1 - .2, s)); vh = float(np.linalg.norm(v0[:2])); xy = W.LAND - HL * col(SLIDE * np.exp(-td * vh / SLIDE)) + U * col(s) + Vn * col(lat)
+    td = np.clip(T - tf, 0, None); s1 = LEN - .20; s = s1 * travel(CUE['trot'], CUE['orn'], .14, .16); lat = .035 * np.sin(1.9 * s + .5) * ss(.3, 1., s) * (1 - ss(s1 - 1., s1 - .2, s)); vh = float(np.linalg.norm(v0[:2])); xy = W.LAND - HL * col(SLIDE * np.exp(-td * vh / SLIDE)) + U * col(s) + Vn * col(lat)
     ze = float(W.snow_z(*W.LAND)) - SINK + EYE_H; om = 16.; Ad = G1[2] - ze; Bd = (v0[2] - G * Tf) + om * Ad; dip = (Ad + Bd * td) * np.exp(-om * td)                                                    # the legs and the powder take up the fall: a critically damped dip
     ph2 = s / .74; en2 = np.clip(np.abs(np.gradient(s, DT)) / 1.4, 0, 1) * (T > CUE['trot'] - .1); gz = gaussian_filter1d(W.snow_z(xy[:, 0], xy[:, 1]), .10 / DT); hop = .045 * np.exp(-((s - 3.9) / .24) ** 2) * en2
     lw = np.column_stack([xy, gz - SINK + EYE_H + dip - .012 * np.cos(4 * np.pi * ph2) * en2 + .012 * en2 + hop])
     # --- at the ornament: offsets (forward, left, up) from the stop; then after it to where it rolled
-    Sx = W.LAND + U * s1; f1 = np.append(U, 0); l1 = np.append(Vn, 0); o = keys([(16.85, (0, 0, 0)), (17.10, (.010, 0, -.010)), (17.40, (.100, 0, -.055)), (17.70, (.115, .008, -.060)), (18.00, (.100, -.005, -.055)), (18.25, (.040, 0, -.020)), (19.30, (.035, 0, -.020)), (19.55, (.020, 0, 0)), (20.20, (0, 0, .010))], .03)
+    Sx = W.LAND + U * s1; f1 = np.append(U, 0); l1 = np.append(Vn, 0); o = keys([(16.85, (0, 0, 0)), (17.10, (.010, 0, -.010)), (17.40, (.100, 0, -.055)), (17.70, (.115, .008, -.060)), (18.00, (.100, -.005, -.055)), (18.25, (.070, 0, -.030)), (19.30, (.070, 0, -.030)), (19.55, (.040, 0, -.010)), (20.20, (0, 0, .010))], .03)
     o[:, 0] += .0016 * np.sin(2 * np.pi * 7.2 * T) * ss(17.35, 17.45, T) * (1 - ss(18.0, 18.1, T)); at = np.column_stack([Sx + 0 * xy, np.full(N, float(W.snow_z(*Sx)) - SINK + EYE_H)]) + f1 * o[:, :1] + l1 * o[:, 1:2] + Z * o[:, 2:]
     S2 = ORN2 - DR * .20; k = mj((T - CUE['follow']) / .70); z2 = float(W.snow_z(*S2)) - float(under(*S2)[2]) + EYE_H; f2 = np.append(DR, 0)
     o2 = keys([(20.90, (0, 0, 0)), (21.02, (.035, 0, -.045)), (21.12, (.070, 0, -.075)), (21.26, (.030, 0, -.020)), (21.42, (-.012, 0, .022)), (23.40, (-.016, 0, .024)), (23.55, (-.02, 0, -.02))], .025)
@@ -107,8 +107,8 @@ def feet(ev, arc=.035, stance='stand'):
     ev = sorted(ev, key=lambda e: e[0]); t0 = np.array([e[0] for e in ev]); t1 = np.array([e[1] for e in ev]); P = np.array([e[2] for e in ev]); Fd = unit(np.array([e[3] for e in ev])); k = np.clip(np.searchsorted(t0, T, 'right') - 1, 0, len(ev) - 1); k2 = np.minimum(k + 1, len(ev) - 1)
     sw = np.clip((T - t1[k]) / np.maximum(t0[k2] - t1[k], 1e-3), 0, 1) * (k2 > k); e = ss(0, .88, sw); p = P[k] + (P[k2] - P[k]) * col(e); f = unit(Fd[k] + (Fd[k2] - Fd[k]) * col(e)); dst = np.linalg.norm(P[k2] - P[k], axis=1); h = np.minimum(arc + .5 * np.abs(P[k2, 2] - P[k, 2]), .30 * dst + .006) * np.sin(np.pi * sw ** .8) ** 1.2
     pit = STAND + D(42) * np.exp(-((sw - .16) / .15) ** 2) * (sw > 0) - D(34) * np.exp(-((sw - .78) / .16) ** 2) * (sw > 0); p = p + Z * col(h); hm = W.sled_hump(p[:, 0], p[:, 1]); p[:, 2] = np.where(hm > .01, np.maximum(p[:, 2], under(p[:, 0], p[:, 1])[0]), p[:, 2]); w, x, z = paw_frame(p, f, pit)     # a swinging paw goes over the sled, not through it
-    Fl, S, C = fmix((stance, np.where((sw <= 0) | (sw >= 1), 1., 0) + ss(.90, 1, sw)), ('tuck', ss(.02, .22, sw) * (1 - ss(.38, .62, sw))), ('reach', ss(.40, .66, sw) * (1 - ss(.92, 1, sw))), ('relax', ss(0, .08, sw) * (1 - ss(.1, .25, sw)) + .02)); return dict(w=w, x=x, z=z, F=Fl, S=S, C=C)
-def mixp(a, b, w): w = np.asarray(w, float); return {k: a[k] * (1 - (v := w[(...,) + (None,) * (a[k].ndim - 1)])) + b[k] * v for k in a}
+    Fl, S, C = fmix((stance, np.where((sw <= 0) | (sw >= 1), 1., 0) + ss(.90, 1, sw)), ('tuck', ss(.02, .22, sw) * (1 - ss(.38, .62, sw))), ('reach', ss(.40, .66, sw) * (1 - ss(.92, 1, sw))), ('relax', ss(0, .08, sw) * (1 - ss(.1, .25, sw)) + .02)); return dict(w=w, x=x, z=z, F=Fl, S=S, C=C, G=1. * ((sw <= 0) | (sw >= 1)))     # G: the paw stands on the ground
+def mixp(a, b, w): w = np.asarray(w, float); g = lambda d, k: d[k] if k in d else np.zeros(N); return {k: g(a, k) * (1 - (v := w[(...,) + (None,) * (g(a, k).ndim - 1)])) + g(b, k) * v for k in ('w', 'x', 'z', 'F', 'S', 'C', 'G')}     # a paw held in the air has no G
 def body(eye, f, u, sd, fw, la, up, x, z, pose):                    # a paw held in the frame of the chest: offsets ahead, to its own side, up; axes likewise
     l = np.cross(u, f); c = lambda v: f * v[:, :1] + l * v[:, 1:2] * sd + u * v[:, 2:]; a = lambda v: np.broadcast_to(np.asarray(v, float), (N, 3)); Fl, S, C = pose; return dict(w=eye + c(np.stack(np.broadcast_arrays(fw, la, up, np.zeros(N))[:3], 1)), x=unit(c(a(x))), z=unit(c(a(z))), F=Fl, S=S, C=C)
 def gait(eye, fb, a0, a1, L, off, duty, reach, lat, sd, g, surf=under):
@@ -119,16 +119,29 @@ def gait(eye, fb, a0, a1, L, off, duty, reach, lat, sd, g, surf=under):
     return E
 def plant(eye, fb, t, lift, sd, reach, lat, surf=under):
     j = i_(t); f = unit(fb[j, :2]); q = eye[j, :2] + f * reach + np.array([-f[1], f[0]]) * sd * lat; z, kind, sink = surf(q[0], q[1]); return (t, lift, np.array([q[0], q[1], float(z)]), np.append(f, 0), int(kind), float(sink))
+def follow(E, eye, fb, sd, far=.150):
+    """A planted paw is lifted once the shoulder has left it more than `far` behind (or beside), and set down again under the shoulder, as often as the wait for the next planned footfall needs."""
+    out = []; sh = eye[:, :2] - unit(fb[:, :2]) * .100 + np.stack([-fb[:, 1], fb[:, 0]], 1) * sd * .045
+    for j, e in enumerate(E):
+        nxt = E[j + 1][0] if j + 1 < len(E) else END + 1
+        while True:
+            a, b = i_(e[0]), min(i_(min(e[1], nxt)), N - 1); d = np.linalg.norm(sh[a:b + 1] - e[2][:2], axis=1); k = np.nonzero(d > far)[0]; k = k[k > i_(.06)] if len(k) else k
+            if not len(k) or e[0] > END: out.append(e); break
+            tl = T[a + k[0]]; out.append((e[0], tl, *e[2:]))
+            tn = tl + .15
+            if nxt - tl < .40 or any(a0 - .2 < tn < a1 for a0, a1 in ((CUE['jump_up'], CUE['rail_on']), (CUE['leap'], CUE['land']))): break      # not in the air
+            e = plant(eye, fb, tn, min(e[1], nxt - .055) if e[1] < 9e8 else 9e9, sd, .0, .040, on_rail if e[4] == 2 else under)
+    return out
 def paws(eye, fb, ub, orn, M):
     g = np.random.default_rng(7); P = {}; steps = []; prints = []; bedc = np.array([BX, BY]); zr = W.FLOOR + W.BED['rim']; tl, tf, c = CUE['leap'], CUE['land'], CUE; fo = np.append(U, 0); f2 = np.append(DR, 0)
     for sd in (1, -1):
         o = .5 * (sd < 0); E = []                                                                              # the right paw goes half a stride after the left
         a = D(-12 + 14 * sd); rim = bedc + .225 * np.array([np.cos(a), np.sin(a)]); E.append((2.20 + .12 * (sd < 0), 2.50 + .10 * (sd < 0), xyz(rim, zr), np.array([.97, -.25, 0]), 0, 0.))                    # on the rim of the bed
         E += gait(eye, fb, 2.50, 3.70, .40, .15 + o, .55, .025, .032, sd, g)                                       # hall, flap, deck
-        E.append(plant(eye, fb, 3.72 + .03 * (sd < 0), c['jump_up'] + .01, sd, .045, .034)); zc = float(on_rail(-2.36, W.RAIL_Y)[0]); E.append((c['rail_on'] - .03 * (sd > 0), 4.60 + .15 * (sd < 0), np.array([-2.36 - .03 * sd, W.RAIL_Y + .018 * sd, zc]), np.array([-1., -.25, 0]), 2, .018))
+        E.append(plant(eye, fb, 3.72 + .03 * (sd < 0), c['jump_up'] + .01, sd, .045, .034)); zc = float(on_rail(-2.30, W.RAIL_Y)[0]); E.append((c['rail_on'] - .03 * (sd > 0), 4.60 + .15 * (sd < 0), np.array([-2.30 - .03 * sd, W.RAIL_Y + .018 * sd, zc]), np.array([-1., -.25, 0]), 2, .018))
         E += gait(eye, fb, 4.60, c['rail_end'] + .02, .60, .20 + o, .60, .022, .017, sd, g, on_rail)             # along the rail, one paw nearly before the other
         xe = eye[i_(8.6), 0]; E.append((8.05 + .22 * (sd < 0), tl + .02, np.array([xe - .036 * sd, W.RAIL_Y - .045, float(on_rail(xe, W.RAIL_Y - .045)[0])]), np.array([0, -1., 0]), 2, .018))                     # both at the rail's outer edge, facing the yard
-        L0 = W.LAND - HL * .15 + Vn * .045 * sd; E.append((tf + .02 * (sd > 0), c['trot'] + .08 + .2 * (sd < 0), xyz(L0, float(W.snow_z(*L0)) - SINK - .012), np.append(HL, 0), 3, SINK + .012))                              # into the powder
+        L0 = W.LAND - HL * .23 + Vn * .045 * sd; E.append((tf + .02 * (sd > 0), c['trot'] + .08 + .2 * (sd < 0), xyz(L0, float(W.snow_z(*L0)) - SINK - .012), np.append(HL, 0), 3, SINK + .012))                              # into the powder
         E += gait(eye, fb, c['trot'], c['orn'] - .10, .74, .25 + o, .46, .025, .036, sd, g)                         # the trot across the lawn
         E.append(plant(eye, fb, c['orn'] + .02 + .10 * (sd < 0), c['follow'] + .02 + .16 * (sd < 0), sd, .045, .040)); E += gait(eye, fb, c['follow'], c['follow'] + .72, .30, .3 + o, .5, .04, .038, sd, g)
         E.append(plant(eye, fb, 20.95 + .06 * (sd < 0), c['bolt'] - .02 + .06 * (sd > 0), sd, .040, .042)); E.append(plant(eye, fb, c['bolt'] + .10 + .05 * (sd > 0), c['bolt'] + .22 + .05 * (sd > 0), sd, .03, .04))   # planted in the headlights; the spin
@@ -137,7 +150,7 @@ def paws(eye, fb, ub, orn, M):
             tk = float(np.interp(ty - .075, eye[i_(25.9):i_(26.6), 1], T[i_(25.9):i_(26.6)])) + .035 * (sd < 0); q = np.array([-1.0 + .034 * sd, ty]); z, kind, _ = under(*q); E.append((tk, tk + .09, xyz(q, float(z)), np.array([0, 1., 0]), int(kind), 0.))
         E += gait(eye, fb, 26.50, 27.50, .52, .10 + o, .45, .06, .032, sd, g)                                      # deck, flap, hall
         a = D(150 + 28 * sd); q = bedc + .10 * np.array([np.cos(a), np.sin(a)]); E.append((27.70 + .09 * (sd > 0), 9e9, xyz(q, ZC), np.array([-.8, .5, 0]), 0, 0.))                                                 # in the bed
-        E = sorted(E, key=lambda e: e[0]); E = [e if j == len(E) - 1 else (e[0], min(max(e[1], E[j + 1][0] - .30), E[j + 1][0] - .055), *e[2:]) for j, e in enumerate(E)]
+        E = sorted(E, key=lambda e: e[0]); E = [e if j == len(E) - 1 else (e[0], min(max(e[1], E[j + 1][0] - .30), E[j + 1][0] - .055), *e[2:]) for j, e in enumerate(E)]; E = follow(E, eye, fb, sd)
         steps += [(e[0], e[4]) for e in E]; prints += [(e[0], e[2][0], e[2][1], .024, e[5], 1 if e[4] == 2 else 0) for e in E if e[5] > 0]
         prints += [(e[0] + .11, *(e[2][:2] + e[3][:2] * .23 + np.array([-e[3][1], e[3][0]]) * sd * .012), .025, e[5], 0) for e in E if e[5] > 0 and c['bolt'] + .2 < e[0] < c['steps_up']]                       # in the gallop the hind paws land ahead of the fore prints; at walk and trot they step into them
         Lg = feet([e[:4] for e in E])
@@ -150,9 +163,10 @@ def paws(eye, fb, ub, orn, M):
         Lg = mixp(Lg, air, ss(tl + .03, tl + .15, T) * (1 - ss(tf - .09, tf + .02 * (sd > 0), T)))
         if sd < 0:                                                                                               # the right paw at the ornament: two soft pats from above, then a hook from the side that sends it rolling
             top = orn + Z * W.ORN_R; x = unit(fo * .80 - Z * .60); z = unit(Z * .80 + fo * .60); wp = sum(np.exp(-((T - p) / .055) ** 2) for p in (c['pat1'], c['pat2'])); hov = ss(c['pat1'] - .24, c['pat1'] - .10, T) * (1 - ss(c['pat2'] + .12, c['pat2'] + .30, T))
-            pat = dict(w=top - x * (METACARPAL + .014) + Z * col(.012 + .050 * (1 - np.clip(wp, 0, 1))) - fo * .01, x=x + 0 * eye, z=z + 0 * eye); pat['F'], pat['S'], pat['C'] = fmix(('pat', one())); Lg = mixp(Lg, pat, hov)
-            sw = mj((T - (c['bat'] - .07)) / .13); side = np.append(Vn, 0); hx = unit(fo * .5 + side * (.9 - 1.5 * sw)[:, None] - Z * .35); hz = unit(Z + 0 * eye); a0 = ORN0 - side * .075 - fo * .03 + Z * .012; a1 = ORN0 + np.append(DR, 0) * .09 + Z * .03
-            hk = dict(w=a0 * col(1 - sw) + a1 * col(sw) - hx * .0596 + perp(hz, hx) * .0115, x=hx, z=perp(hz, hx))     # the claw tips, not the knuckles, catch it; hk['F'], hk['S'], hk['C'] = fmix(('reach', 1 - ss(c['bat'] - .2, c['bat'] - .08, T)), ('hook', ss(c['bat'] - .2, c['bat'] - .08, T))); Lg = mixp(Lg, hk, ss(c['bat'] - .36, c['bat'] - .16, T) * (1 - ss(c['bat'] + .10, c['bat'] + .36, T)))
+            pat = dict(w=top - x * (METACARPAL + .014) + Z * col(-.007 + .068 * (1 - np.clip(wp, 0, 1))) - fo * .01, x=x + 0 * eye, z=z + 0 * eye); pat['F'], pat['S'], pat['C'] = fmix(('pat', one())); Lg = mixp(Lg, pat, hov)
+            # the claw tips, not the knuckles, catch it
+            sw = mj((T - (c['bat'] - .07)) / .13); side = np.append(Vn, 0); hx = unit(fo * .5 + side * (.9 - 1.5 * sw)[:, None] - Z * .35); hz = unit(Z + 0 * eye); a0 = ORN0 - side * .075 - fo * .03 + Z * .004; a1 = ORN0 + np.append(DR, 0) * .09 + Z * .018
+            hk = dict(w=a0 * col(1 - sw) + a1 * col(sw) - hx * .0596 + perp(hz, hx) * .0115, x=hx, z=perp(hz, hx)); hk['F'], hk['S'], hk['C'] = fmix(('reach', 1 - ss(c['bat'] - .2, c['bat'] - .08, T)), ('hook', ss(c['bat'] - .2, c['bat'] - .08, T))); Lg = mixp(Lg, hk, ss(c['bat'] - .36, c['bat'] - .16, T) * (1 - ss(c['bat'] + .10, c['bat'] + .36, T)))
         P[sd] = Lg
     lc = W.LAND - HL * .20; prints += [(tf + .03, lc[0], lc[1], .15, .10, 0), (tf + .06, *(W.LAND - HL * .42 + Vn * .05), .03, .11, 0), (tf + .06, *(W.LAND - HL * .42 - Vn * .05), .03, .11, 0), (-1., W.ORN[0], W.ORN[1], .036, .016, 0), (c['roll_end'], ORN2[0], ORN2[1], .034, .012, 0)]
     for s in np.arange(.03, ROLL - .02, .022): q = W.ORN + U * .014 + DR * s; prints.append((float(np.interp(s, M['sr'], T)), q[0], q[1], .021, .009, 0))                                                         # the groove the ornament leaves
@@ -216,7 +230,7 @@ def main(out):
     O['ornR'] = orth(S(p['ornR'])); R = rotq(S(p['fwd']), S(p['up']), S(p['roll'])); O['R'] = R; O['quat'] = Ro.from_matrix(R.reshape(-1, 3, 3)).as_quat(scalar_first=True).reshape(NF, 3, 4)
     for sd, nm in ((1, 'L'), (-1, 'R')):
         w, x, z, F, Sp, C = (S(p['P'][sd][k]) for k in ('w', 'x', 'z', 'F', 'S', 'C')); x = unit(x); y = unit(np.cross(z, x)); Rw = np.stack([x, y, np.cross(x, y)], -1); f, u, e = O['fb'], O['ub'], O['eye']; l = np.cross(u, f) * sd; sh = e - f * .100 + l * .045 - u * .060; pole = -f * 1. + l * .25 - u * .35; E = np.zeros_like(w)
-        dw = w - sh; dn = np.linalg.norm(dw, axis=-1); lim = np.where(dn > REACH - .02, REACH - .02 + .020 * (1 - np.exp(-(dn - REACH + .02) / .020)), np.maximum(dn, .075)); w = w + dw * (lim / dn - 1)[..., None]          # a paw never outruns the leg: it hangs at full reach until the ground arrives
+        dw = w - sh; dn = np.linalg.norm(dw, axis=-1); lim = np.where(dn > REACH - .02, REACH - .02 + .020 * (1 - np.exp(-(dn - REACH + .02) / .020)), np.maximum(dn, .075)); O['d' + nm] = np.abs(lim - dn) * (S(p['P'][sd]['G']) > .99); w = w + dw * (lim / dn - 1)[..., None]          # a paw never outruns the leg: it hangs at full reach until the ground arrives
         for j in np.ndindex(NF, 3): sh[j] = scapula(sh[j], w[j], f[j], u[j], 1.); E[j] = elbow_ik(sh[j], w[j], pole[j])
         O['w' + nm], O['R' + nm], O['e' + nm], O['f' + nm], O['s' + nm], O['h' + nm], O['c' + nm] = w, Rw, E, F, Sp, sh, C
     O['tau'] = (np.cumsum(O['slow'][:, 1]) - O['slow'][0, 1])[:, None] / FPS + np.array([-.25, 0, .25]) / FPS * O['slow'][:, 1:2]; O['steps'] = np.array(p['steps'], float); O['prints'] = np.array(p['prints'], float)

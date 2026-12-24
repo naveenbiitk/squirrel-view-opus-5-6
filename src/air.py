@@ -6,7 +6,7 @@ def haze(beta=.011, base=(.105, .150, .215)):
     t = NT(g, False); gi, go = t.n('NodeGroupInput'), t.n('NodeGroupOutput'); lp = t.n('ShaderNodeLightPath').outputs; f = t.m('MULTIPLY', lp['Is Camera Ray'], t.m('SUBTRACT', 1., t.m('EXPONENT', t.m('MULTIPLY', t.m('MAXIMUM', t.m('SUBTRACT', lp['Ray Length'], 2.), 0.), -beta))))
     up = t.m('MULTIPLY_ADD', t.n('ShaderNodeSeparateXYZ', {0: t.n('ShaderNodeNewGeometry').outputs['Incoming']}).outputs[2], -.30, 1.); t.put(go.inputs[0], t.n('ShaderNodeMixShader', {0: f, 1: gi.outputs[0], 2: t.n('ShaderNodeEmission', {'Color': (*base, 1), 'Strength': up})}))
     for m in bpy.data.materials:
-        if not m.node_tree or m.get('near'): continue                  # materials flagged m['near'] = True are never more than an arm's length away
+        if not m.node_tree: continue
         for o in [n for n in m.node_tree.nodes if n.bl_idname == 'ShaderNodeOutputMaterial']:
             l = o.inputs[0].links
             if not l: continue

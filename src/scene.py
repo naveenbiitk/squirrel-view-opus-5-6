@@ -25,6 +25,3 @@ class Film:
             if f: f(i)
         for p in s.P.values(): p.set(pose(p.n, i, 1), pose(p.n, i, 2), .25 / FPS)
         sc.cycles.seed = i * 7 + 1
-    def still(s, i, path, spp=None, ex=.35):
-        """Preview through Blender's own view transform."""
-        sc = s.sc; s.set(i); sc.cycles.samples = spp or sc.cycles.samples; sc.cycles.film_exposure = 2 ** float(TR['ev'][i, 1]); v = sc.view_settings; v.view_transform = 'AgX'; v.look = 'AgX - Medium High Contrast'; v.exposure = ex; r = sc.render; r.image_settings.file_format = 'PNG'; r.filepath = path; bpy.ops.render.render(write_still=True)

@@ -38,7 +38,8 @@ fi
 
 # 6. finishing, sound, film
 $PY post.py $B/exr$X $B/frames$X 0 899 1 ${JOBS:-5}
-$PY audio.py $B/audio.wav
+$PY audio.py $B/audio.wav $B
+$PY check.py $B sound
 ffmpeg -y -framerate 30 -i $B/frames$X/p%04d.png -i $B/audio.wav -frames:v 900 -t 30 \
   -vf "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv" \
   -c:v libx264 -preset slow -crf 19 -profile:v high -level $LEVEL -c:a aac -b:a 320k -movflags +faststart ../cat_view$X.mp4

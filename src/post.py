@@ -11,13 +11,13 @@ Q = float(os.environ.get('FILM_THUMB') or 1920 * float(os.environ.get('FILM_SCAL
 PUPIL = .050                                                          # aperture diameter = PUPIL / f-stop: Cycles takes the camera's `lens` property (50 mm unless set), not fisheye_lens (measured)
 SKY = np.array([.215, .275, .370])                                    # ambient light on a flake: a little above the mean radiance of the blue-hour sky and the snow under it (.12 .17 .25), so that flakes read against both
 FLAKE, FWD = 1.6, .55                                                 # how much of the lamps' light a flake sends on (1 = physical, a white grain); share of it that goes forwards, away from the lamp
-LAMP_J, LAMP_C, LAMP_P = 72., (1., .55, .20), world.LAMP + (0, -1.1)  # the street lamp: radiant intensity (stage.street_lamp: 900 W / 4 pi), colour, where its head hangs (LAMP_H + .02)
+LAMP_J, LAMP_C, LAMP_P = 33.4, (1., .64, .32), world.LAMP + (0, -1.1)  # the street lamp: radiant intensity (stage.street_lamp: 420 W / 4 pi), colour, where its head hangs (LAMP_H + .02)
 WINDOW_L, WINDOW_C = .40, (1., .58, .25)                              # radiance and colour of the lit windows, as the flakes in front of them see it
 BEAM_C = (1., .90, .74)                                               # colour of the headlights; their strength is lights.LAMP_I
 SNOWFALL = ((.9, 220.), (3., 95.), (8., 24.), (18., 2.2))             # boxes round the eye: half size in m, flakes per m3 (they add up)
 FALL, WIND = (.80, 1.30), np.array([.30, .12, 0.])                    # terminal speeds, sideways drift, m/s
 POWDER, HAZE = 1., .075                                               # number of grains in the thrown snow (relative); density of the fine cloud among them
-BREATH = .023                                                         # density of the breath
+BREATH = .012                                                         # density of the breath
 HALO = (.045, .035, .016, .008)                                       # light spread round the bulbs by gaussians of 3, 9, 34 and 120 px; colour kept
 KNEE = (8., 20.)                                                      # radiance (as exposed) at which halation sets in and is complete
 BLOOM = .020                                                          # cold bloom on bright snow

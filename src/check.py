@@ -1,10 +1,10 @@
-"""python check.py [BUILD_DIR]
+"""python check.py [BUILD_DIR] [sound]
 Checks the baked performance with numbers, without Blender and without a single rendered frame: the eye stays clear of everything solid, every footfall sits on the
-surface it claims, the cat moves like a cat, the beats fall where the film says, and (when build/audio.wav exists) the sound is as long as the picture, not clipped,
-and has an onset at every footfall. Ends with status 1 if a check fails."""
+surface it claims, the cat moves like a cat, the paws really touch the ornament, the beats fall where the film says; and with `sound` as second argument (after audio.py BUILD/audio.wav BUILD) the sound is as long
+as the picture, not clipped, and has an onset at every footfall. Ends with status 1 if a check fails."""
 import sys, os, json, wave, numpy as np
 import world as W
-from pawpose import UPPER, FORE, METACARPAL, PAD
+from pawpose import UPPER, FORE, METACARPAL, PAD, Paw
 B = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__)) + '/../build'; O = dict(np.load(B + '/track.npz')); C = json.load(open(B + '/cues.json')); FPS = 30; BAD = []
 def say(ok, s):
     print(('ok    ' if ok else 'FAIL  ') + s); BAD.append(s) if not ok else None
@@ -23,6 +23,15 @@ for name in ('flap_out', 'flap_in'):
     m = np.abs(y) < .30; m &= np.abs(t - C[name]) < .6; th = O['flap'][:, 1]; H = np.array([W.DOOR['t'] / 2, f['z0'] + f['h']]); dv = np.stack([-np.sin(th), -np.cos(th)], 1); q = np.stack([y, z], 1) - H; u = np.clip((q * dv).sum(1), 0, f['h']); dd = np.linalg.norm(q - dv * u[:, None], axis=1)[m]     # the panel, hinged along the top of the opening, seen edge-on in the y-z plane
     say(dd.min() > .012, '%s: the swinging flap panel stays %.1f cm from the eye at least (it rides on the forehead: %.0f degrees open as the eye crosses)' % (name, dd.min() * 100, np.degrees(abs(th[k]))))
 say(np.linalg.norm(O['orn'][:, 1] - e, axis=1).min() > W.ORN_R + .03, 'the ornament never comes nearer to the eye than %.1f cm (its radius is %.1f)' % (np.linalg.norm(O['orn'][:, 1] - e, axis=1).min() * 100, W.ORN_R * 100))
+obst = [(*W.SNOWMAN, .34, 1.5), (*W.REINDEER, .30, 1.3), (W.YARD_TREE['x'], W.YARD_TREE['y'], W.YARD_TREE['r'], W.YARD_TREE['h'])] + [(cx, cy, .03, .7) for cx, cy in W.CANES] + [(sx, sy, sr, sh + .1) for sx, sy, sr, sh in W.SHRUBS]
+do = np.min([np.where(z < h, np.hypot(x - cx, y - cy) - r, 9) for cx, cy, r, h in obst], 0); say(do.min() > .10, 'eye to snowman, reindeer, yard spruce, candy canes and shrubs (as upright cylinders): never under %.0f cm (frame %d)' % (do.min() * 100, do.argmin()))
+# ---- the paw and the ornament
+if os.path.exists(B + '/geo/paw.npz'):
+    pw = Paw(B + '/geo/paw.npz', -1); gap = {}
+    for name in ('pat1', 'pat2', 'bat'):
+        k0 = int(round(C[name] * FPS)); gap[name] = min(float(np.linalg.norm(np.concatenate(pw.pose(*(O[q + 'R'][i, j] for q in 'wRefshc'))[:2]) - O['orn'][i, j], axis=1).min()) - W.ORN_R for i in range(k0 - 2, k0 + 3) for j in range(3))      # skin and claws of the right paw against the glass
+    mv = np.linalg.norm(O['orn'][:int(C['pat1'] * FPS) - 1, 1] - O['orn'][0, 1], axis=1).max(); say(all(-.012 < g < .006 for g in gap.values()) and mv < 1e-4, 'the right paw meets the ornament: nearest skin or claw %+.1f mm from the glass at the first pat, %+.1f at the second, %+.1f at the hook (negative: pressed in); the ball does not stir before the first pat' % tuple(gap[k] * 1000 for k in ('pat1', 'pat2', 'bat')))
+else: print('(no build/geo/paw.npz: paw against ornament not checked)')
 # ---- footfalls
 S = O['steps']; err = []; fl = 0
 for ts, kind in S:
@@ -35,6 +44,7 @@ err = np.array(err); [print('      step %.2f kind %d: %+.0f mm' % (S[i, 0], S[i,
 say((err[hard] > -.036).all() and (err[hard] < .022).all(), 'footfalls on floor, bed, deck and steps (%d): knuckle pads within %.1f mm of the surface just after the touch (the thin snow on deck and steps gives)' % (hard.sum(), np.abs(err[hard]).max() * 1000))
 say((err[snow] < .004).all() and (err[snow] > -.125).all(), 'footfalls in snow (%d): pads %.1f to %.1f cm below the untrodden surface (rail cap ~2, powder up to 9 to 10, walk ~2)' % (snow.sum(), -err[snow].max() * 100, -err[snow].min() * 100))
 P = O['prints']; pz = np.array([surface(p[1], p[2], 2 if p[5] == 1 else 3) for p in P]); say(len(P) > 60 and (P[:, 4] > 0).all() and (P[:, 4] < .13).all(), '%d prints, each pressed into existing snow (%.1f to %.1f cm deep; snow there %.1f cm at least)' % (len(P), P[:, 4].min() * 100, P[:, 4].max() * 100, np.where(P[:, 5] == 1, W.rail_cap(P[:, 1], P[:, 2] - W.RAIL_Y), W.snow_depth(P[:, 1], P[:, 2])).min() * 100))
+dr = np.maximum(O['dL'][:, 1], O['dR'][:, 1]); say((dr > .03).sum() < 16 and np.percentile(dr, 99) < .04, 'a paw that stands is pulled off its place by a leg at full stretch on %d of 900 frames by more than 3 cm (most: %.1f cm at frame %d; landings, the sled, the steps)' % ((dr > .03).sum(), dr.max() * 100, dr.argmax()))
 for nm in 'LR':
     r = np.linalg.norm(O['w' + nm] - O['h' + nm], axis=-1); u = np.linalg.norm(O['e' + nm] - O['h' + nm], axis=-1); f = np.linalg.norm(O['w' + nm] - O['e' + nm], axis=-1); say(r.max() < UPPER + FORE and np.abs(u / UPPER - 1).max() < .06 and np.abs(f / FORE - 1).max() < .06, 'leg %s: shoulder to carpus %.3f..%.3f m of %.3f; bones keep their length within %.1f %%' % (nm, r.min(), r.max(), UPPER + FORE, 100 * max(np.abs(u / UPPER - 1).max(), np.abs(f / FORE - 1).max())))
 # ---- movement
@@ -59,15 +69,15 @@ for name, key in (('eyes begin to open', 'wake'), ('paws on the rim', 'rim'), ('
 say(z[int(C['rail_on'] * FPS) + 8] > W.RAIL + .15 and z[int(C['land'] * FPS) + 6] < .45 and y[int(C['flap_out'] * FPS) + 6] < 0 < y[int(C['flap_in'] * FPS) + 6] and (O['lid'][int(C['shut'] * FPS) + 2:, 1] > .99).all() and np.linalg.norm(O['orn'][-1, 1] - W.HOARD) < .002, 'beats: on the rail after rail_on, in the snow after land, outside after flap_out, inside after flap_in, ornament on the hoard at the end, eyes shut after shut')
 # ---- sound
 p = B + '/audio.wav'
-if os.path.exists(p):
+if len(sys.argv) > 2 and sys.argv[2] == 'sound':
     w = wave.open(p); n, sr, ch = w.getnframes(), w.getframerate(), w.getnchannels(); a = np.frombuffer(w.readframes(n), '<i2').reshape(-1, ch) / 32768.; say(n == 30 * sr and ch == 2, 'sound: %d channels, %d Hz, %.3f s' % (ch, sr, n / sr)); pk = np.abs(a).max(); run = int(((np.abs(a[1:]) >= .9999) & (np.abs(a[:-1]) >= .9999)).sum())
     say(pk < .98 and run == 0, 'sound: peak %.3f of full scale, %d clipped samples in a row, rms %.4f' % (pk, run, np.sqrt((a ** 2).mean())))
     q = B + '/stems.npz'
-    if os.path.exists(q):
+    if not os.path.exists(q): say(False, 'sound: no stems.npz (run audio.py BUILD/audio.wav BUILD)')
+    else:
         Z = np.load(q); key = [k for k in Z.files if 'paw' in k or 'step' in k]
         if key:
             s = np.abs(Z[key[0]]).sum(1) if Z[key[0]].ndim == 2 else np.abs(Z[key[0]]); env = np.log(np.convolve(s, np.ones(96) / 96, 'same') + 1e-4); d = np.r_[np.zeros(96), env[192:] - env[:-192], np.zeros(96)]     # how fast the stem's 2 ms envelope rises
             pk = np.nonzero((d > 1.) & (d >= np.r_[d[1:], 0]) & (d > np.r_[0, d[:-1]]))[0]; off = np.array([np.abs(pk - ts * sr).min() for ts in S[:, 0]]) / sr * 1000; ok = off < 6      # sharp onsets (the level nearly triples within 4 ms), and the nearest one to every touch
             ch = np.mean([np.abs(pk - q).min() < .006 * sr for q in np.random.default_rng(0).uniform(3, 27, 3000) * sr]); say(ok.mean() > .93, 'sound: %d of %d footfalls have a sharp onset in the paw stem within 6 ms (worst of those %.1f ms; a random moment has one %.0f %% of the time; a paw that lands on top of another one\'s crunch can hide)' % (ok.sum(), len(off), off[ok].max(), 100 * ch))
-else: print('(no build/audio.wav: sound not checked)')
 print('\n%d checks failed' % len(BAD) if BAD else '\nall checks passed'); sys.exit(1 if BAD else 0)
