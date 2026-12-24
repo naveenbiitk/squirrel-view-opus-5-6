@@ -1,0 +1,32 @@
+name: Retriever scene check
+on:
+  push:
+    branches: ['dot/retriever-fall']
+    paths:
+      - 'src/retriever*.py'
+      - 'src/test_retriever*.py'
+      - 'make_retriever.sh'
+      - '.github/workflows/retriever.yml'
+permissions:
+  contents: read
+jobs:
+  build-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check motion without Blender
+        run: |
+          bash -n make_retriever.sh
+          python -m compileall -q src/retriever*.py
+          python src/test_retriever_motion.py -v
+      - name: Build and validate without rendering
+        run: |
+          python -m pip install --only-binary=:all: 'numpy<2' 'bpy==4.3.0'
+          python src/retriever.py -- --build-only --output "$RUNNER_TEMP/retriever.blend"
+          test -s "$RUNNER_TEMP/retriever.blend"
