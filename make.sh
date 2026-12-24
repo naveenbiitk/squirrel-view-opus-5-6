@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Rebuilds the film from nothing but the code in src/.  usage: make.sh [STEP], to start at one of the numbered steps when the earlier ones are done
 # Needs: Blender 5.1 (as "blender", or its path in $BLENDER), ffmpeg, and a Python 3 with numpy scipy numba opencv-python OpenEXR scikit-image (path in $PY).
-# FILM_SCALE=2 renders 3840 x 2160 next to the 1080p film, about four times the work. JOBS: finishing processes (5), each needs about 1 GB, or 4 GB in 4K.
+# FILM_ASPECT=vertical makes the 1080 x 1920 film for Shorts and Reels, FILM_SCALE=2 twice the pixels each way, FILM_QUALITY=draft|preview a quicker one, FILM_SPP=n fixes the samples:
+# each combination has its own frames in build/ and its own film (cat_view_vertical.mp4, cat_view_2x.mp4, cat_view_draft.mp4 ...). JOBS: finishing processes (5), each needs about 1 GB, or 4 GB in 4K.
 set -e
-cd "$(dirname "$0")/src"; B=../build; PY=${PY:-python3}; BLENDER=${BLENDER:-blender}; export CYCLES_METAL_GROW_PERCENT=0 FILM_SCALE=${FILM_SCALE:-1}
-FROM=${1:-1}; X=; LEVEL=4.2; if (( FILM_SCALE > 1 )); then X=_${FILM_SCALE}x; LEVEL=5.1; fi
+cd "$(dirname "$0")/src"; B=../build; PY=${PY:-python3}; BLENDER=${BLENDER:-blender}; export CYCLES_METAL_GROW_PERCENT=0
+FROM=${1:-1}; read X WIDTH HEIGHT LEVEL < <($PY frame.py); [ "$X" = - ] && X=        # the format: folder suffix, size, H.264 level
 mkdir -p $B/tex $B/geo $B/exr$X $B/frames$X
 B=$(cd $B && pwd)
 
@@ -42,4 +43,4 @@ $PY audio.py $B/audio.wav $B
 $PY check.py $B sound
 ffmpeg -y -framerate 30 -i $B/frames$X/p%04d.png -i $B/audio.wav -frames:v 900 -t 30 \
   -vf "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv" \
-  -c:v libx264 -preset slow -crf 19 -profile:v high -level $LEVEL -c:a aac -b:a 320k -movflags +faststart ../cat_view$X.mp4
+  -c:v libx264 -preset slow -crf 19 -profile:v high -level $LEVEL -r 30 -c:a aac -b:a 320k -ar 48000 -movflags +faststart ../cat_view$X.mp4

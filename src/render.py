@@ -36,7 +36,7 @@ if __name__ == '__main__':
     lo, hi, st = map(int, a[1:4]) if ',' not in a[1] else (0, 0, 1); seq = [int(v) for v in a[1].split(',')] if ',' in a[1] else [i for q in ((0,), (2,), (1, 3)) for i in range(lo, hi + 1) if (i - lo) % 4 in q] if st == 0 else range(lo, hi + 1, st)   # step 0: every 4th frame first, then the ones between
     todo = [i for i in seq if not os.path.exists(f'{out}/f{i:04d}.exr') and TR['lid'][i, 1] < .999]
     for i in todo[:LOT]:
-        t1 = time.time(); shot(F, i, f'{out}/f{i:04d}.exr', spp or plan(i)); n += 1; print(f'@@ {i} {time.time() - t1:.1f}s  {n}/{len(todo)}  eta {(time.time() - t0) / n * (len(todo) - n) / 60:.0f} min', flush=True)
+        t1 = time.time(); shot(F, i, f'{out}/f{i:04d}.exr', spp or FR.samples(plan(i))); n += 1; print(f'@@ {i} {time.time() - t1:.1f}s  {n}/{len(todo)}  eta {(time.time() - t0) / n * (len(todo) - n) / 60:.0f} min', flush=True)
         if hole(f'{out}/f{i:04d}.exr') > 2e-5:
             for j in todo[:n]: os.remove(f'{out}/f{j:04d}.exr')
             print(f'@@ black hole in frame {i}: the {n} frames of this run are thrown away', flush=True); sys.exit(3)

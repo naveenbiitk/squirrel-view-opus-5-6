@@ -4,7 +4,7 @@ import stage, decor, cat, air
 from rig import Limb
 
 def pose(n, i, j): return tuple(TR[k + n][i, j] for k in ('w', 'R', 'e', 'f', 's', 'h', 'c'))          # limb L / R, frame, shutter time
-def drive_camera(cam): drive(cam, F3, TR['eye'].reshape(-1, 3), TR['quat'].reshape(-1, 4))
+def drive_camera(cam): drive(cam, F3, TR['eye'].reshape(-1, 3), quats(FR.tilt(TR['R']).reshape(-1, 3, 3)) if FR.TILT else TR['quat'].reshape(-1, 4))
 def flat(x): return [o for q in (x if isinstance(x, (list, tuple)) else [x]) for o in (flat(q) if isinstance(q, (list, tuple)) else [q]) if o is not None]
 
 class Film:

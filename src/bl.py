@@ -108,9 +108,8 @@ def find_gpu(p):
         if any(d.type == k for d in p.devices): print('render device', k, [d.name for d in p.devices if d.type == k], flush=True); return k
     raise SystemExit('no GPU that Cycles can use')                    # rather stop than fall back to the processor for days without a word
 
-SCALE = int(os.environ.get('FILM_SCALE', 1))                         # 1 = 1920 x 1080, 2 = 3840 x 2160
-THUMB = int(os.environ.get('FILM_THUMB') or 0)                         # test frames only: picture width in pixels (16 : 9), e.g. 320
-def device(spp=32, denoise=True, w=THUMB or 1920 * SCALE, h=round(THUMB * 9 / 32) * 2 or 1080 * SCALE, gpu=True):
+import frame as FR
+def device(spp=32, denoise=True, w=FR.W, h=FR.H, gpu=True):
     """Cycles on the GPU. gpu=False: for steps that build the set but render nothing, on any machine."""
     p = bpy.context.preferences.addons['cycles'].preferences; kind = find_gpu(p) if gpu else 'CPU'
     for d in p.devices: d.use = d.type == kind

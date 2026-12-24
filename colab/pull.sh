@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Copies finished frames from a Colab session to build/exr until render.sh has ended there.  usage: pull.sh SESSION [SECONDS between passes], with FILM_SCALE=2 for 4K
+# Copies finished frames from a Colab session to build/exr until render.sh has ended there.  usage: pull.sh SESSION [SECONDS between passes], with FILM_ASPECT, FILM_SCALE, FILM_QUALITY as for the render
 set -uo pipefail
-cd "$(dirname "$0")/.."; S=$1; W=${2:-120}; . colab/ssh.sh; E=exr; [ ${FILM_SCALE:-1} = 1 ] || E=exr_${FILM_SCALE}x; mkdir -p build/$E build/log; miss=0
+cd "$(dirname "$0")/.."; S=$1; W=${2:-120}; . colab/ssh.sh; X=$(python3 src/frame.py | cut -d' ' -f1); [ "$X" = - ] && X=; E=exr$X; mkdir -p build/$E build/log; miss=0
 while :; do
   end=$(remote "grep -hE '^RENDER (DONE|FAILED)' /content/cat/build/log/render.log | tail -1" 2>/dev/null); ok=$?
   if [ $ok -gt 1 ]; then miss=$((miss + 1)); echo "$(date -u +%T) no connection ($miss)"; [ $miss -lt 8 ] || { echo "PULL LOST $S"; exit 1; }; sleep 30; continue; fi; miss=0

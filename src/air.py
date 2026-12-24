@@ -11,4 +11,4 @@ def haze(beta=.011, base=(.105, .150, .215)):
             l = o.inputs[0].links
             if not l: continue
             s = l[0].from_socket; q = m.node_tree.nodes.new('ShaderNodeGroup'); q.node_tree = g; m.node_tree.links.new(s, q.inputs[0]); m.node_tree.links.new(q.outputs[0], o.inputs[0])
-        if not m.name.startswith('lit_'): m.cycles.emission_sampling = 'NONE'
+        if not m.name.startswith('lit_') or m.name == 'lit_far': m.cycles.emission_sampling = 'NONE'      # the neighbours' bulbs are seen, as discs of light, but nothing is gained by sampling them as lamps

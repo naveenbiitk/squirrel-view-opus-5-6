@@ -1,11 +1,12 @@
 """python post.py EXRDIR OUTDIR [first last step] [procs]
 Linear EXR frames -> finished 8-bit pictures. In this order: temporal clean-up along the known camera path, falling snow, snow thrown up by the paws and
 the cat's breath, focus of waking eyes, halation and glare, eyelids, AgX tone curve, vignette, colour fringe, grain. Frames behind closed eyes are drawn without a render.
-FILM_SCALE=2: 4K. FILM_THUMB=320: test frames of that width. FILM_BUILD: another build folder."""
+The format (FILM_ASPECT, FILM_SCALE, FILM_QUALITY, FILM_THUMB) comes from frame.py. FILM_BUILD: another build folder."""
 import sys, os, json, numpy as np, cv2, OpenEXR, numba as nb
 import world, lights
 HERE = os.path.dirname(os.path.abspath(__file__)); B = os.environ.get('FILM_BUILD') or HERE + '/../build'
-Q = float(os.environ.get('FILM_THUMB') or 1920 * float(os.environ.get('FILM_SCALE', 1))) / 1920; W, H, FPS = round(1920 * Q), round(540 * Q) * 2, 30; K = 2 * 21. / 36. * W; PXR = K / 2     # equisolid lens: r = K sin(theta / 2); pixels per radian on the axis (every pixel covers the same solid angle, 1 / PXR^2). Q: 1 = 1080p, 2 = 4K; every size below that is meant in 1080p pixels is multiplied by it
+import frame as FR
+Q, W, H, K, FPS = FR.Q, FR.W, FR.H, FR.K, 30; PXR = K / 2     # equisolid lens: r = K sin(theta / 2); pixels per radian on the axis (every pixel covers the same solid angle, 1 / PXR^2). Q: 1 = 1080p, 2 = 4K; every size below that is meant in 1080p pixels is multiplied by it
 
 # ------------------------------------------------------------------ what can only be tuned by eye, on real frames (radiances are scene-linear at ev = 0)
 PUPIL = .050                                                          # aperture diameter = PUPIL / f-stop: Cycles takes the camera's `lens` property (50 mm unless set), not fisheye_lens (measured)
@@ -26,7 +27,7 @@ EXPO = .35                                                            # print ex
 SHOULDER = (.6, 2.2, 14.)                                              # saturated lights are rolled off with their hue kept: from, to, how slowly
 GRAIN = (.0030, .0100)                                                # in the blacks, in the mid tones
 
-TR = dict(np.load(B + '/track.npz')); CUE = json.load(open(B + '/cues.json')); EYE, ROT, EV, LID, TAU = TR['eye'], TR['R'], TR['ev'][:, 1], TR['lid'][:, 1], TR['tau'][:, 1]; IN = EYE[:, 1, 1] > 0
+TR = dict(np.load(B + '/track.npz')); CUE = json.load(open(B + '/cues.json')); EYE, ROT, EV, LID, TAU = TR['eye'], FR.tilt(TR['R']), TR['ev'][:, 1], TR['lid'][:, 1], TR['tau'][:, 1]; IN = EYE[:, 1, 1] > 0
 def ss(a, b, x): t = np.clip((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t)
 def rays(w, h):
     k = W / w; y, x = np.mgrid[0:h, 0:w].astype(np.float32); X, Y = (x + .5) * k - W / 2, H / 2 - (y + .5) * k; r = np.hypot(X, Y) + 1e-6; s = r / K; c = np.sqrt(1 - s * s); return np.stack([2 * s * c * X / r, 2 * s * c * Y / r, 2 * s * s - 1], -1).astype(np.float32)
@@ -45,7 +46,7 @@ def load(d, i):
                 if 'Combined' in n: q['c'] = np.nan_to_num(np.asarray(next(iter(part.channels.values())).pixels, np.float32)[..., :3], posinf=1200).clip(0, 4000)
                 elif 'Mist' in n: q['m'] = np.asarray(next(iter(part.channels.values())).pixels, np.float32) * 250.
             q = (q['c'], q['m'])
-            if q[1].shape != (H, W): raise ValueError(f'{p} is {q[1].shape[1]} x {q[1].shape[0]}, expected {W} x {H}: set FILM_THUMB or FILM_SCALE')
+            if q[1].shape != (H, W): raise ValueError(f'{p} is {q[1].shape[1]} x {q[1].shape[0]}, expected {W} x {H}: set FILM_ASPECT, FILM_SCALE, FILM_QUALITY or FILM_THUMB as for the render')
         STORE[i] = q
         for k in [k for k in STORE if abs(k - i) > 4]: del STORE[k]
     return STORE[i]

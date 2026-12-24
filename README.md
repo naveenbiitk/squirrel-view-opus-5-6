@@ -48,6 +48,38 @@ The picture is the long step. How long is not known yet: the squirrel film took 
 
 `FILM_SCALE=2 ./make.sh 5` renders the same film in 3840 × 2160 to `cat_view_2x.mp4`, next to the 1080p one. It has four times the pixels, so it takes about four times as long. Blur, glare, snow and grain are given in 1080p pixels and grow with the picture, so the look stays the same.
 
+### Vertical, for Shorts and Reels
+
+`FILM_ASPECT=vertical ./make.sh 5` renders a 1080 × 1920 film to `cat_view_vertical.mp4` (H.264, yuv420p, AAC, 30 fps, faststart), with its own frames in `build/exr_vertical` and `build/frames_vertical`, beside the wide one. It combines with `FILM_SCALE` and `FILM_QUALITY`, and the Colab scripts take the same variables.
+
+It is a framing of its own, not a crop. The wide film looks through a 21 mm equisolid fisheye: 101° across, 56° up and down. The vertical one uses 17 mm on the tall frame: 69° across and 128° up and down, so it shows more of the ground before the paws and of the lights overhead than the wide film does, and less to the sides. The performance is the same; what the cat looks at is in the middle of both. The vertical camera's axis is lowered by 5°, which puts that middle in the part of the screen the apps leave free (they cover about the top tenth, the bottom fifth and a strip on the right). `check.py` measures, for both formats, that the flap, the landing place, the ornament, the patting paw, the headlights, the front door and the hoard are in the picture when the story needs them, and in the free part of the vertical one. All of this is in `src/frame.py`.
+
+In the vertical film the forelimbs show far more (in the leap they fill the lower half), and the ornament carried in the mouth is a large red ball at the bottom of the frame on the way home.
+
+### Quicker renders
+
+| `FILM_QUALITY` | picture | samples a pixel | film | a frame on an L4 or an RTX 3070 Laptop (estimates, not measured) |
+|---|---|---|---|---|
+| `draft` | 960 × 540 (540 × 960 vertical) | 8 | `cat_view_draft.mp4` | 1 to 3 s: the whole film in well under an hour |
+| `preview` | full size | half the plan, 16 to 32 | `cat_view_preview.mp4` | 6 to 15 s |
+| `final` (default) | full size | the plan in `render.py`, 32 to 64 | `cat_view.mp4` | 10 to 25 s: 3 to 6 hours |
+
+`FILM_SPP=24` sets the samples of every frame, whatever the preset. Each preset has its own frames in `build/`, so a draft does not disturb a final render. The estimates start from the squirrel film (8 s a frame on an L4 at 26 to 56 samples) and allow for more samples and harder light; the only measurement made is on four CPU cores without a GPU: a draft frame took 34 to 40 s.
+
+What is done for speed and memory: the denoiser (OpenImageDenoise, on the GPU) and the clean-up along the camera path in `post.py` make low sample counts usable; Cycles' light tree is on, because the set is lit by 3,200 small bulbs; the neighbours' bulbs are seen but not sampled as lamps; the indirect light is clamped; repeated geometry (fir needles, distant trees) is instanced. Adaptive sampling and the OptiX denoiser are not used: neither could be tried here.
+
+Memory: rendering a draft frame on the CPU, the whole Blender process peaked at 3.8 GB. That is not a measurement of GPU memory, but it suggests the scene fits in 8 GB at 1080p. 4K has not been tried.
+
+The frames can be shared out, on one machine after another or on several: `render.py` takes a first and a last frame and skips what exists.
+
+```bash
+cd src
+blender -b -P render.py -- ../build/exr 0 449 0 0        # one machine; run again while it ends with status 3
+blender -b -P render.py -- ../build/exr 450 899 0 0      # another (the folder is build/exr_vertical, build/exr_draft ... with the variables set)
+```
+
+On Colab the same is `bash /content/cat/colab/render.sh 0 449`. Two Blender processes on one 8 GB GPU would each need the whole scene in memory, so that is not advised.
+
 `render.py` renders at most 50 frames per Blender process and checks every frame for black holes (in long runs of the squirrel film, Cycles sometimes drew the limbs as black shapes). If it finds one, it throws that run away and `make.sh` starts it again.
 
 For a look before the long render, `FILM_THUMB=320` makes Blender and `post.py` work at 320 × 180 on chosen frames:

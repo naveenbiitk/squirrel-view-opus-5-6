@@ -61,6 +61,19 @@ say(abs(real - .655) < .03 and abs(a2 + 9.81) < .6, 'the leap: %.2f s on screen 
 acc = np.linalg.norm(np.gradient(np.gradient(e, 1 / FPS, axis=0), 1 / FPS, axis=0), axis=1) * ~seg(C['leap'] - .1, C['land'] + .05); say(np.percentile(acc, 99) < 60, 'eye acceleration outside the leap, at frame rate: 99th percentile %.0f m/s2, max %.0f at %.2f s' % (np.percentile(acc, 99), acc.max(), t[acc.argmax()]))
 say(an.max() < 40, 'head turns %.0f degrees a frame at most (frame %d); over 20 in %d frames' % (an.max(), an.argmax(), (an > 20).sum()))
 say((O['fst'] > 1.5).all() and (O['foc'] > .08).all() and (O['slit'] >= 1).all() and O['lid'].min() >= 0 and O['lid'].max() <= 1, 'focus %.2f..%.1f m, f-stop %.1f..%.0f, slit %.2f..%.1f, exposure %.1f..%+.1f stops; eyes shut on %d frames' % (O['foc'].min(), O['foc'].max(), O['fst'].min(), O['fst'].max(), O['slit'].min(), O['slit'].max(), O['ev'].min(), O['ev'].max(), (O['lid'][:, 1] >= .999).sum()))
+# ---- framing, wide and vertical: is what the story hangs on inside the picture, and in the vertical film inside the part the apps leave free (not the top tenth, the bottom fifth, the right-hand eighth)?
+def frame_xy(P, i, lens, sensor, tl):
+    """Points P (world) in frame i -> picture coordinates, -1..1 across and up, for an equisolid lens."""
+    c, s_ = np.cos(tl), np.sin(tl); Rc = R[i] @ np.array([[1, 0, 0], [0, c, s_], [0, -s_, c]]); q = np.einsum('nji,nj->ni', Rc, P - e[i]); d = np.linalg.norm(q, axis=1); th = np.arccos(np.clip(-q[:, 2] / d, -1, 1)); r = 2 * lens * np.sin(th / 2) / (np.hypot(q[:, 0], q[:, 1]) + 1e-12); return q[:, 0] * r / (sensor[0] / 2), q[:, 1] * r / (sensor[1] / 2)
+fr = lambda a, b: np.arange(int(a * FPS), int(b * FPS)); car = np.stack([*W.car(t)[:2], np.full(900, .72)], 1); wR = O['wR'][:, 1] + O['RR'][:, 1][:, :, 0] * .05
+subj = (('the flap, when it is looked at', np.concatenate([fr(2.15, 2.30), fr(2.80, 3.10)]), np.tile([W.FLAP['x'], .02, .78], (900, 1))), ('the place to land, from the rail', fr(8.95, 9.5), np.tile([*W.LAND, float(W.snow_z(*W.LAND))], (900, 1))), ('the ornament in the snow', fr(C['orn'] + .2, C['pick'] - .25), O['orn'][:, 1]),
+        ('the paw at the pats and the hook', np.concatenate([fr(C[k] - .04, C[k] + .07) for k in ('pat1', 'pat2', 'bat')]), wR), ('the headlights', fr(C['lights'] + .8, C['bolt'] - .15), car), ('the front door, in the sprint', fr(24.4, 25.5), np.tile([W.DOOR['x'], 0., W.FLOOR + 1.2], (900, 1))), ('the hoard', fr(C['hoard'] - .25, C['hoard'] + .1), np.tile(W.HOARD, (900, 1))))
+print('\nframing: share of the frames in which it is in the picture / in the free part of a Short           wide      vertical')
+for name, ii, Pt in subj:
+    out = []
+    for lens, sensor, tl, safe in ((21., (36., 20.25), 0., (-.96, .96, -.96, .96)), (17., (20.25, 36.), np.radians(5.), (-.96, .75, -.60, .80))):
+        u, v_ = frame_xy(Pt[ii], ii, lens, sensor, tl); out += [np.mean((np.abs(u) < 1) & (np.abs(v_) < 1)), np.mean((u > safe[0]) & (u < safe[1]) & (v_ > safe[2]) & (v_ < safe[3]))]
+    say(out[0] > .9 and out[2] > .9 and out[3] > .8, '%-34s wide %3.0f %%   vertical %3.0f %% in the picture, %3.0f %% in the free part' % (name, out[0] * 100, out[2] * 100, out[3] * 100))
 # ---- beats
 print('\nbeat                         film time   what the eye is doing there')
 def where(i): return 'x %+.2f y %+.2f z %.2f  %.1f m/s' % (x[i], y[i], z[i], v[i])

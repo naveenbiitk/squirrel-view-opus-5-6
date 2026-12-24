@@ -372,8 +372,9 @@ def light(sky=1.):
     return o
 def globe(c, r, n=14, m=24): a, b = np.meshgrid(np.linspace(1e-3, np.pi - 1e-3, n), np.linspace(0, 2 * np.pi, m, endpoint=False), indexing='ij'); return np.stack([c[0] + r * np.sin(a) * np.cos(b), c[1] + r * np.sin(a) * np.sin(b), c[2] + r * np.cos(a)], -1).reshape(-1, 3), grid_faces(n, m, True)[:, ::-1]
 
-def camera(lens=21.0, fstop=5.6):
-    c = bpy.data.cameras.new('eye'); c.type = 'PANO'; c.panorama_type = 'FISHEYE_EQUISOLID'; c.fisheye_lens = lens; c.fisheye_fov = math.pi; c.sensor_width = 36; c.sensor_height = 20.25; c.sensor_fit = 'HORIZONTAL'; c.clip_start = .002; c.clip_end = 400
+def camera(lens=None, fstop=5.6):
+    """The eye: an equisolid fisheye in the format frame.py gives (wide or vertical)."""
+    c = bpy.data.cameras.new('eye'); c.type = 'PANO'; c.panorama_type = 'FISHEYE_EQUISOLID'; c.fisheye_lens = lens or FR.LENS; c.fisheye_fov = math.pi; c.sensor_width, c.sensor_height = FR.SENSOR; c.sensor_fit = 'HORIZONTAL'; c.clip_start = .002; c.clip_end = 400
     c.dof.use_dof = True; c.dof.aperture_fstop = fstop; o = obj(c, 'eye'); bpy.context.scene.camera = o; return o
 def aim(cam, pos, look, roll=0., focus=1.0, fstop=None):
     d = Vector(look) - Vector(pos); q = d.to_track_quat('-Z', 'Y').to_matrix().to_4x4(); cam.matrix_world = Matrix.Translation(pos) @ q @ Matrix.Rotation(roll, 4, 'Z'); cam.data.dof.focus_distance = focus

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs on the Colab VM: renders all missing frames, 50 per Blender process like make.sh, and starts again after a crash or a black hole.
-# usage: render.sh [FIRST LAST], with FILM_SCALE=2 for 4K      log: build/log/render.log      ends with a line "RENDER DONE" or "RENDER FAILED"
+# usage: render.sh [FIRST LAST], with FILM_ASPECT, FILM_SCALE, FILM_QUALITY as for make.sh      log: build/log/render.log      ends with a line "RENDER DONE" or "RENDER FAILED"
 set -uo pipefail
-cd /content/cat/src; BL=/content/blender-5.1.2-linux-x64/blender; B=/content/cat/build; X=; [ ${FILM_SCALE:-1} = 1 ] || X=_${FILM_SCALE}x; E=$B/exr$X; mkdir -p $E $B/log
+cd /content/cat/src; BL=/content/blender-5.1.2-linux-x64/blender; B=/content/cat/build; X=$(python3 frame.py | cut -d' ' -f1); [ "$X" = - ] && X=; E=$B/exr$X; mkdir -p $E $B/log
 [ -s $B/skymap.npz ] || $BL -b --python-exit-code 9 -P skymap.py > $B/log/skymap.log 2>&1 || { echo "RENDER FAILED skymap"; exit 1; }
 bad=0
 for n in $(seq 60); do
