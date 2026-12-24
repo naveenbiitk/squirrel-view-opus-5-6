@@ -37,7 +37,7 @@ CANES = [(sx, y) for y in np.arange(-3.3, -9.8, -1.25) for sx in (-1.82, -.18)] 
 BARE_TREES = [(-8.2, -6.4, 1.0), (5.2, -7.6, 1.15), (15.5, -4.0, .9), (-15.0, 3.0, 1.1)]   # x, y, scale of the leafless deciduous trees
 EVERGREENS = [(-9.3, 2.5, 5.5), (-8.9, 6.4, 6.5), (13.8, -2.0, 4.5), (4.4, -9.6, 3.2)]      # x, y, height of snow-laden spruces
 NEIGHBOURS = [(-21., 2.0, 0.), (21.5, 1.5, 0.), (-19., -27.5, np.pi), (-1.5, -28.5, np.pi), (17.5, -27.5, np.pi)]   # x, y, facing: other houses with their own lights; the three behind the street face us
-CAR = dict(x=-5.2, y0=-25.5, y1=-18.4, on=21.30, go=21.45, turn=22.75, r=4.6, v=4.2)   # the car in the drive opposite: headlights on at `on` (film seconds), full on the yard; it rolls from y0 to y1, then turns left into the street (towards -x) on a circle of radius r
+CAR = dict(x=-5.2, y0=-25.5, y1=-18.4, on=21.30, go=21.45, r=4.6, v=3.0)   # the car in the drive opposite: headlights on at `on` (film seconds), full on the yard; it rolls from y0 to y1, then turns left into the street (towards -x) on a circle of radius r
 
 # ------------------------------------------------------------------ snow
 SNOW = .17

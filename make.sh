@@ -8,29 +8,25 @@ FROM=${1:-1}; X=; LEVEL=4.2; if (( FILM_SCALE > 1 )); then X=_${FILM_SCALE}x; LE
 mkdir -p $B/tex $B/geo $B/exr$X $B/frames$X
 B=$(cd $B && pwd)
 
-# 1. textures: bark, oak leaves in eight ages, humus
+# 1. plants and frost: bare trees and spruces under snow, the shrubs before the porch, ice ferns for the window panes
 if (( FROM <= 1 )); then
-$PY tex_bark.py $B/tex
-$PY tex_leaf.py $B/tex
+$PY geo_set.py $B/geo $B/tex
 fi
 
-# 2. geometry: hero oak, trees and twigs, forest-floor kit, forelimb with fur roots, nest with acorn cache (rigid bodies)
+# 2. the cat's forelimb with its fur, every Christmas light, the stolen ornaments in the cat bed (rigid bodies)
 if (( FROM <= 2 )); then
-$PY geo_hero.py  $B/tex $B/geo trunk limb land cavity
-$PY geo_trees.py $B/geo oakA oakB oakC under under2 br0 br1 br2 sprays
-$PY geo_floor.py $B/tex $B/geo ground litter fern sorrel moss shroom acorn twigs crumbs
-$PY geo_paw.py   $B/geo
-"$BLENDER" -b --python-exit-code 1 -P geo_pile.py -- 17 11
-mv $B/geo/nest_17.npz $B/geo/nest.npz
+$PY geo_paw.py $B/geo
+$PY lights.py  $B
+"$BLENDER" -b --python-exit-code 1 -P geo_hoard.py -- 3 7
 fi
 
-# 3. the squirrel: 30 s of eye path, gaze, focus, exposure, blinks, footfalls
-if (( FROM <= 3 )); then $PY film.py $B; fi
+# 3. the cat: 30 s of eye path, gaze, focus, pupil, blinks, footfalls, prints, ornament and flap; then the bake is checked with numbers
+if (( FROM <= 3 )); then $PY film.py $B; $PY check.py $B; fi
 
-# 4. tone curve, and the shape of the sunbeam that enters the hollow
+# 4. tone curve, and the map of what lies under a roof, which keeps the falling snow out of the house (neither needs a GPU)
 if (( FROM <= 4 )); then
 "$BLENDER" -b --factory-startup --python-exit-code 1 -P lut.py -- $B/agx.npz
-"$BLENDER" -b --python-exit-code 1 -P sunmap.py
+"$BLENDER" -b --python-exit-code 1 -P skymap.py
 fi
 
 # 5. picture (hours; can be stopped and resumed)
@@ -45,4 +41,4 @@ $PY post.py $B/exr$X $B/frames$X 0 899 1 ${JOBS:-5}
 $PY audio.py $B/audio.wav
 ffmpeg -y -framerate 30 -i $B/frames$X/p%04d.png -i $B/audio.wav -frames:v 900 -t 30 \
   -vf "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv" \
-  -c:v libx264 -preset slow -crf 19 -profile:v high -level $LEVEL -c:a aac -b:a 320k -movflags +faststart ../squirrel_view$X.mp4
+  -c:v libx264 -preset slow -crf 19 -profile:v high -level $LEVEL -c:a aac -b:a 320k -movflags +faststart ../cat_view$X.mp4

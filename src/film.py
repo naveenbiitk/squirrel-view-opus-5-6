@@ -38,7 +38,7 @@ class Way:                                                          # smooth pla
 def under(x, y):
     """Height at which a paw comes to rest at (x, y), what it stands on (the kinds of track['steps']) and how deep it went into snow."""
     x, y = np.asarray(x, float), np.asarray(y, float); rb = np.hypot(x - BX, y - BY); inside = (y > 0) | ((y > -.02) & (np.abs(x - W.DOOR['x']) < .2)); deck = (~inside) & (y > W.PORCH[1]) & (x > W.PORCH[0]) & (x < W.PORCH[2])
-    steps = (~inside) & (~deck) & (y > -1.5 - 3 * W.STEP_D) & (x > W.STEP_X[0]) & (x < W.STEP_X[1]); d = W.snow_depth(x, y); sink = np.clip(.55 * d, .012, SINK)
+    steps = (~inside) & (~deck) & (y > -1.5 - 3 * W.STEP_D) & (x > W.STEP_X[0]) & (x < W.STEP_X[1]); d = W.snow_depth(x, y); sink = np.clip(.55 * d, .012, SINK) * (1 - .8 * np.clip(W.sled_hump(x, y) / .05, 0, 1))             # the hump is a sled under a little snow: it does not give
     z = np.where(inside, np.where(rb < .19, ZC, np.where(rb < W.BED['r'], W.FLOOR + W.BED['rim'], W.FLOOR)), np.where(deck, W.FLOOR + .4 * W.deck_snow(x, y), np.where(steps, W.step_z(y) + .4 * W.step_snow(y), W.snow_z(x, y) - sink)))
     kind = np.where(inside, 0, np.where(deck, 1, np.where(steps, 5, np.where(d > .08, 3, 4)))); return z, kind, np.where(inside | deck | steps, 0., sink)
 def on_rail(x, y): return W.RAIL + W.rail_cap(x, y - W.RAIL_Y) - .018, 2 + 0 * np.asarray(x), .018 + 0 * np.asarray(x)
@@ -106,7 +106,7 @@ def feet(ev, arc=.035, stance='stand'):
     """ev: footfalls (touch, lift, point, toe direction). Between them the paw folds, swings forward on an arc and opens before it comes down."""
     ev = sorted(ev, key=lambda e: e[0]); t0 = np.array([e[0] for e in ev]); t1 = np.array([e[1] for e in ev]); P = np.array([e[2] for e in ev]); Fd = unit(np.array([e[3] for e in ev])); k = np.clip(np.searchsorted(t0, T, 'right') - 1, 0, len(ev) - 1); k2 = np.minimum(k + 1, len(ev) - 1)
     sw = np.clip((T - t1[k]) / np.maximum(t0[k2] - t1[k], 1e-3), 0, 1) * (k2 > k); e = ss(0, .88, sw); p = P[k] + (P[k2] - P[k]) * col(e); f = unit(Fd[k] + (Fd[k2] - Fd[k]) * col(e)); dst = np.linalg.norm(P[k2] - P[k], axis=1); h = np.minimum(arc + .5 * np.abs(P[k2, 2] - P[k, 2]), .30 * dst + .006) * np.sin(np.pi * sw ** .8) ** 1.2
-    pit = STAND + D(42) * np.exp(-((sw - .16) / .15) ** 2) * (sw > 0) - D(34) * np.exp(-((sw - .78) / .16) ** 2) * (sw > 0); w, x, z = paw_frame(p + Z * col(h), f, pit)
+    pit = STAND + D(42) * np.exp(-((sw - .16) / .15) ** 2) * (sw > 0) - D(34) * np.exp(-((sw - .78) / .16) ** 2) * (sw > 0); p = p + Z * col(h); hm = W.sled_hump(p[:, 0], p[:, 1]); p[:, 2] = np.where(hm > .01, np.maximum(p[:, 2], under(p[:, 0], p[:, 1])[0]), p[:, 2]); w, x, z = paw_frame(p, f, pit)     # a swinging paw goes over the sled, not through it
     Fl, S, C = fmix((stance, np.where((sw <= 0) | (sw >= 1), 1., 0) + ss(.90, 1, sw)), ('tuck', ss(.02, .22, sw) * (1 - ss(.38, .62, sw))), ('reach', ss(.40, .66, sw) * (1 - ss(.92, 1, sw))), ('relax', ss(0, .08, sw) * (1 - ss(.1, .25, sw)) + .02)); return dict(w=w, x=x, z=z, F=Fl, S=S, C=C)
 def mixp(a, b, w): w = np.asarray(w, float); return {k: a[k] * (1 - (v := w[(...,) + (None,) * (a[k].ndim - 1)])) + b[k] * v for k in a}
 def body(eye, f, u, sd, fw, la, up, x, z, pose):                    # a paw held in the frame of the chest: offsets ahead, to its own side, up; axes likewise
@@ -189,7 +189,7 @@ def performance():
     foc = np.exp(gaussian_filter1d(lf, .02 / DT)); foc = np.where(T < 1.1, .30 + (foc - .30) * ss(.5, 1.1, T), foc)
     fst = keys([(0, 4.5), (1.2, 4.5), (2.9, 4.0), (3.5, 3.2), (7.8, 3.2), (8.2, 4.0), (9.5, 4.0), (10.3, 5.6), (12.2, 5.6), (13.0, 3.5), (16.4, 3.5), (17.0, 5.6), (17.5, 8.), (20.9, 8.), (21.3, 6.), (21.8, 18.), (23.4, 20.), (23.9, 5.6), (24.6, 4.0), (26.9, 4.0), (27.3, 4.5), (28.2, 4.5), (28.7, 3.2), (30.1, 2.8)])
     slit = keys([(0, 1.6), (3.0, 1.6), (3.7, 1.12), (21.3, 1.12), (21.75, 3.0), (23.4, 3.0), (24.1, 1.35), (26.9, 1.25), (27.5, 1.6), (30.1, 1.5)])
-    ev = keys([(0, .35), (1.2, .30), (2.9, .10), (3.2, .45), (4.2, 0), (21.3, 0), (21.48, -.1), (21.95, -1.7), (23.4, -1.8), (23.75, -.5), (24.6, -.1), (26.9, 0), (27.1, -.3), (27.6, .1), (28.3, .1), (28.8, .3), (30.1, .35)])
+    ev = keys([(0, .35), (1.2, .30), (2.9, .10), (3.2, .45), (4.2, 0), (21.3, 0), (21.48, -.1), (21.95, -.9), (23.4, -1.0), (23.75, -.4), (24.6, -.1), (26.9, 0), (27.1, -.3), (27.6, .1), (28.3, .1), (28.8, .3), (30.1, .35)])
     lid = keys([(0, 1), (.22, 1), (.62, .50), (.78, .52), (.95, 1), (1.02, 1), (1.30, .10), (1.55, 0), (2.02, 0), (2.08, .95), (2.17, 0), (6.02, 0), (6.08, .95), (6.16, 0), (12.20, 0), (12.27, 1), (12.36, 1), (12.50, .15), (12.62, 0), (17.02, 0), (17.08, .95), (17.17, 0), (20.50, 0), (20.56, .95), (20.65, 0), (c['bolt'] - .05, 0), (c['bolt'] + .02, .9), (c['bolt'] + .10, 0),
                 (27.42, 0), (27.49, .95), (27.58, 0), (c['slow_blink'], 0), (29.20, .92), (29.30, .92), (29.50, .30), (29.56, .30), (c['shut'], 1), (30.2, 1)])
     curl = 1 - ss(1.25, 2.15, T) + ss(29.0, 29.6, T)

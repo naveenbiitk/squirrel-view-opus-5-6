@@ -98,7 +98,7 @@ def euler_from(X, Z):
     X = X / np.linalg.norm(X, axis=1, keepdims=True); Y = np.cross(Z, X); Y /= np.linalg.norm(Y, axis=1, keepdims=True) + 1e-12; Zz = np.cross(X, Y)
     return np.stack([np.arctan2(Y[:, 2], Zz[:, 2]), -np.arcsin(np.clip(X[:, 2], -1, 1)), np.arctan2(X[:, 1], X[:, 0])], 1)
 
-def gpu(p):
+def find_gpu(p):
     """Select the machine's GPU backend: Metal on a Mac, OptiX or else CUDA on NVIDIA. CYCLES_DEVICE overrides the choice."""
     if os.environ.get('CYCLES_DEVICE') == 'CPU': print('render device CPU (asked for with CYCLES_DEVICE=CPU: for test frames only)', flush=True); return 'CPU'
     for k in [os.environ['CYCLES_DEVICE']] if os.environ.get('CYCLES_DEVICE') else ('METAL', 'OPTIX', 'CUDA'):
@@ -110,8 +110,9 @@ def gpu(p):
 
 SCALE = int(os.environ.get('FILM_SCALE', 1))                         # 1 = 1920 x 1080, 2 = 3840 x 2160
 THUMB = int(os.environ.get('FILM_THUMB', 0))                         # test frames only: picture width in pixels (16 : 9), e.g. 320
-def device(spp=32, denoise=True, w=THUMB or 1920 * SCALE, h=THUMB * 9 // 16 or 1080 * SCALE):
-    p = bpy.context.preferences.addons['cycles'].preferences; kind = gpu(p)
+def device(spp=32, denoise=True, w=THUMB or 1920 * SCALE, h=THUMB * 9 // 16 or 1080 * SCALE, gpu=True):
+    """Cycles on the GPU. gpu=False: for steps that build the set but render nothing, on any machine."""
+    p = bpy.context.preferences.addons['cycles'].preferences; kind = find_gpu(p) if gpu else 'CPU'
     for d in p.devices: d.use = d.type == kind
     sc = bpy.context.scene; r = sc.render; r.engine = 'CYCLES'; c = sc.cycles; c.device = 'CPU' if kind == 'CPU' else 'GPU'; c.samples = spp; c.use_adaptive_sampling = False; c.use_denoising = denoise; c.denoiser = 'OPENIMAGEDENOISE'; c.denoising_use_gpu = kind != 'CPU'; c.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
     c.max_bounces = 7; c.diffuse_bounces = 3; c.glossy_bounces = 2; c.transmission_bounces = 5; c.transparent_max_bounces = 6; c.volume_bounces = 0; c.caustics_reflective = False; c.caustics_refractive = False; c.sample_clamp_indirect = 6; c.blur_glossy = .5; c.use_light_tree = True       # the light tree: the set is lit by some thousands of small bulbs

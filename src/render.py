@@ -8,13 +8,14 @@ from scene import *
 LOT = 50
 
 def plan(i):
-    """Samples per pixel, chosen from a paired-seed noise test: slow or dark passages get more; behind strong motion blur the gain above ~26 is invisible."""
+    """Samples per pixel. The set is lit by thousands of small bulbs seen out of focus, so it needs more than daylight would; still or dark passages get most, behind strong motion blur the gain is invisible."""
     t = i / FPS
-    if t < 3.2 or t > 27.0: return 56                                # inside the hollow
-    if 18.6 < t < 21.45: return 52                                   # acorn in the hands
-    if 21.45 <= t < 23.45: return 30                                 # look up
-    if 5.8 < t < 6.5 or 7.9 < t < 12.8 or 17.0 < t <= 18.6: return 42
-    return 26
+    if t < 3.1 or t > 27.0: return 64                                # in the hall and the bed
+    if 16.9 < t < 21.3: return 56                                    # the ornament, close and still
+    if 21.3 <= t < 23.6: return 40                                   # in the headlights
+    if 3.1 <= t < 4.6 or 7.8 < t < 12.9: return 48                   # the porch, the end of the rail, the leap
+    if 23.6 <= t < 26.0: return 32                                   # the sprint
+    return 40
 
 def passes(sc):
     vl = sc.view_layers[0]; vl.use_pass_z = False; vl.use_pass_mist = True; m = sc.world.mist_settings; m.start, m.depth, m.falloff = 0., 250., 'LINEAR'
@@ -26,7 +27,7 @@ def shot(F, i, path, spp):
     sc = F.sc; F.set(i); sc.cycles.samples = spp; sc.cycles.film_exposure = 2 ** float(TR['ev'][i, 1]); tmp = path + '.part.exr'; sc.render.filepath = tmp; bpy.ops.render.render(write_still=True); os.replace(tmp, path)
 
 def hole(path):
-    """Share of exactly black pixels, next to none in a sound frame. In long runs Cycles can lose a limb's data on the GPU, and from then on its fur is a black hole."""
+    """Share of exactly black pixels, next to none in a sound frame (even the darkest corner of the dusk has some light). In long runs Cycles can lose a limb's data on the GPU, and from then on its fur is a black hole."""
     import OpenImageIO as oiio
     f = oiio.ImageInput.open(path); n = f.spec().channelnames; a = f.read_image(0, 0, 0, len(n), 'float'); f.close(); return float((a[..., [j for j, c in enumerate(n) if c[-2:] in ('.R', '.G', '.B')]].max(-1) <= 0).mean())
 
