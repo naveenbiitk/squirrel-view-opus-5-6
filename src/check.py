@@ -66,9 +66,8 @@ if os.path.exists(p):
     if os.path.exists(q):
         Z = np.load(q); key = [k for k in Z.files if 'paw' in k or 'step' in k]
         if key:
-            s = np.abs(Z[key[0]]).sum(1) if Z[key[0]].ndim == 2 else np.abs(Z[key[0]]); env = np.convolve(s, np.ones(96) / 96, 'same'); off = []
-            for ts, kind in S:
-                i = int(ts * sr); lo = env[max(i - 1440, 0):max(i - 240, 1)].mean() + 1e-7; win = env[max(i - 480, 0):i + 1440]; j = np.argmax(win > max(4 * lo, .15 * win.max())) if win.max() > 3 * lo else -99999; off.append((j - min(480, i)) / sr * 1000)
-            off = np.array(off); ok = np.abs(off) < 12; say(ok.mean() > .95, 'sound: %d of %d footfalls have an onset in the paw stem within 12 ms (worst of those %.1f ms)' % (ok.sum(), len(off), np.abs(off[ok]).max() if ok.any() else 0))
+            s = np.abs(Z[key[0]]).sum(1) if Z[key[0]].ndim == 2 else np.abs(Z[key[0]]); env = np.log(np.convolve(s, np.ones(96) / 96, 'same') + 1e-4); d = np.r_[np.zeros(96), env[192:] - env[:-192], np.zeros(96)]     # how fast the stem's 2 ms envelope rises
+            pk = np.nonzero((d > 1.) & (d >= np.r_[d[1:], 0]) & (d > np.r_[0, d[:-1]]))[0]; off = np.array([np.abs(pk - ts * sr).min() for ts in S[:, 0]]) / sr * 1000; ok = off < 6      # sharp onsets (the level nearly triples within 4 ms), and the nearest one to every touch
+            ch = np.mean([np.abs(pk - q).min() < .006 * sr for q in np.random.default_rng(0).uniform(3, 27, 3000) * sr]); say(ok.mean() > .93, 'sound: %d of %d footfalls have a sharp onset in the paw stem within 6 ms (worst of those %.1f ms; a random moment has one %.0f %% of the time; a paw that lands on top of another one\'s crunch can hide)' % (ok.sum(), len(off), off[ok].max(), 100 * ch))
 else: print('(no build/audio.wav: sound not checked)')
 print('\n%d checks failed' % len(BAD) if BAD else '\nall checks passed'); sys.exit(1 if BAD else 0)
