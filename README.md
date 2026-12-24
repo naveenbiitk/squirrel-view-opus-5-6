@@ -60,3 +60,132 @@ Only source code is included. Run the build locally to generate the assets, fram
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
+
+## Retriever View — autumn suburban edition
+
+A 30-second, 30 fps companion film. The default is 1080 × 1920 for Shorts and Reels. It replaces the
+squirrel's tree-climbing adventure with a domestic golden retriever discovering
+a pumpkin patch and retrieving a tennis ball in a warm, early-autumn American
+front yard. The existing squirrel film and rebuild scripts remain intact.
+
+**Art direction.** An ivory clapboard house, graphite gabled roof, sage front
+door with wreath, porch railings and pumpkins, neighboring houses, picket
+fence, driveway and concrete walk, individual grass blades and red/gold maple
+leaves. Warm low-angle afternoon sunlight, a physical sky, a real scale set.
+The retriever has a broad skull, floppy feathered ears, black nose, four
+articulated legs and rounded four-toed paws, a swinging plume tail, and tapered
+golden/cream coat fibers. The low eye-level camera sits just ahead of the brow so that
+muzzle and paw motion belong to the same animal as the exterior shots.
+
+| Time | Story / shot |
+|---|---|
+| 0–3.7 s | Low exterior establishing shot: dog in the yard, turns toward pumpkin patch |
+| 3.7–8.6 s | Eye-level trot alongside the walk |
+| 8.6–12.6 s | Close, restrained sniff at a ribbed pumpkin |
+| 12.6–15 s | POV turns toward a rolling tennis ball |
+| 15–17.5 s | Ground-level pickup close-up; ball passes from lawn to mouth |
+| 17.5–22.9 s | Exterior tracking shot of the retrieval |
+| 22.9–25.7 s | Canine eye-level homeward movement |
+| 25.7–30 s | A quiet homecoming exterior with the ball and a wagging tail |
+
+### Build and check without rendering
+
+Use Blender 4.3 or 5.1 with bundled NumPy. Set `BLENDER` to the executable
+path if it is outside your PATH. From the repository root, run
+
+```bash
+./make_retriever.sh build
+./make_retriever.sh check
+```
+
+The default is **vertical social**. Build saves one scene at
+`build_retriever/retriever.blend`. Check reopens it and reports dimensions,
+device choice, per-shot sample caps and persistent data. Neither step renders
+images. The build evaluates all 900 frames, checking foot placement, camera
+cuts, grip continuity and the projected positions of the main subjects.
+Portrait uses eight separately framed cameras. The close-up checks reserve
+space beside and below the nose and ball for interface overlays.
+
+### Choose a target at build time
+
+| QUALITY | Vertical frame | Motion / detail cap | Minimum samples | Noise threshold | Max bounces | PNG |
+|---|---|---|---|---|---|---|
+| preview | 540 × 960 | 16 / 16 | 4 | 0.060 | 3 | 8-bit |
+| social (default) | 1080 × 1920 | 64 / 128 | 8 | 0.018 | 6 | 8-bit |
+| cinematic | 1080 × 1920 | 256 / 256 | 32 | 0.008 | 10 | 16-bit |
+
+All profiles use adaptive sampling and denoising. Social raises the cap for
+the pumpkin, pickup and homecoming close-ups. Preview disables motion blur
+and depth of field to check timing quickly. Fine hair and shadow detail can
+look noisier at lower settings. Actual render time depends on the device
+and how quickly each region reaches the noise threshold.
+
+Choose **one** of these builds. Each replaces the current saved scene.
+
+```bash
+QUALITY=preview ./make_retriever.sh build
+FORMAT=vertical QUALITY=social ./make_retriever.sh build
+FORMAT=landscape QUALITY=cinematic ./make_retriever.sh build
+```
+
+- `FORMAT=landscape` restores the original 16:9 camera compositions and swaps
+  the frame dimensions in the table.
+- `FILM_SCALE=2` doubles both dimensions. Social and cinematic then produce
+  2160 × 3840 in portrait or 3840 × 2160 in landscape.
+- `RETRIEVER_SAMPLES=48` sets one cap across all shots. The adaptive minimum
+  is clamped to this cap.
+- `RETRIEVER_PERSISTENT=0` disables scene data reuse between frames if
+  memory is tight. This setting defaults to 1.
+
+### Render or resume
+
+After building, use the same saved scene for rendering. This step also
+requires Python 3 and ffmpeg with libx264.
+
+```bash
+./make_retriever.sh render
+```
+
+The launcher tries OptiX, Metal, CUDA, HIP and oneAPI in order, then CPU.
+Use `RENDER_DEVICE=METAL ./make_retriever.sh check` to test a particular
+backend and set the same variable on the render command. An unavailable
+explicit backend stops with an error. `RENDER_DEVICE=CPU` bypasses GPU
+detection. The launcher changes settings only for that Blender process.
+
+To continue after interruption, repeat **render** without rebuilding. Each
+saved scene has its own frame directory keyed by its file hash. The launcher
+checks PNG dimensions and the end marker, moves interrupted files to
+`.png.partial` and lets Blender skip the completed frames. A rebuild can
+change the hash. Avoid simultaneous renders of the same scene.
+
+The silent H.264 output uses 30 fps and 8-bit 4:2:0. Vertical writes
+`retriever_view_vertical.mp4` and landscape writes `retriever_view.mp4`.
+Preview adds `_preview` before the extension. Social and cinematic share an
+output filename for each orientation, so save a copy to keep both versions.
+
+### Tests
+
+```bash
+python3 -m unittest discover -s src -p 'test_retriever*.py' -v
+```
+
+These tests run without Blender on Python 3.11+. The branch workflow also
+builds and reopens scenes on Linux using the official Blender releases
+4.3.2 and 5.1.2. It never starts a frame render.
+
+### Where to edit
+
+- `src/retriever_settings.py` holds the profiles and sample schedule.
+- `src/retriever_render.py` chooses a device and checks existing frames.
+- `src/retriever_motion.py` defines the route, stance and swing, ground
+  heights, ball roll and pickup geometry. Keep ground heights in sync with
+  the dimensions of the walk and garden in `src/retriever_assets.py`.
+- `src/retriever_dog.py` constructs the body from connected cross sections,
+  samples hair roots by surface area and adds eyelids, paws, collar and tag.
+- `src/retriever.py` solves the leg joints, bakes the acting and eight
+  cameras, configures Cycles and validates the resulting scene.
+- `src/retriever_assets.py` builds the house, patch, trees and turf.
+
+For visual review later, inspect frames 305 (nose and rind), 508 (grip),
+620 (return stride) and 851 (eyes and coat). The build checks cannot judge
+fur shading, occlusion or whether the motion reads naturally.

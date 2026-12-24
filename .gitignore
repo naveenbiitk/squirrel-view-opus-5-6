@@ -8,3 +8,5 @@
 !/LICENSE
 !/colab/
 !/colab/*.sh
+
+!/make_retriever.sh

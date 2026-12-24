@@ -1,0 +1,53 @@
+name: Retriever scene check
+on:
+  push:
+    branches: ['dot/retriever-fall']
+    paths:
+      - 'src/retriever*.py'
+      - 'src/test_retriever*.py'
+      - 'make_retriever.sh'
+      - '.github/workflows/retriever.yml'
+permissions:
+  contents: read
+jobs:
+  build-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {version: '4.3.2', layout: vertical, quality: social}
+          - {version: '5.1.2', layout: vertical, quality: social}
+          - {version: '4.3.2', layout: vertical, quality: preview}
+          - {version: '5.1.2', layout: landscape, quality: cinematic}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check motion without Blender
+        run: |
+          bash -n make_retriever.sh
+          python3 -m compileall -q src/retriever*.py
+          python3 -m unittest discover -s src -p 'test_retriever*.py' -v
+      - name: Verify Blender release and build without rendering
+        env:
+          VERSION: ${{ matrix.version }}
+          FORMAT: ${{ matrix.layout }}
+          QUALITY: ${{ matrix.quality }}
+        run: |
+          set -euo pipefail
+          base="https://download.blender.org/release/Blender${VERSION%.*}"
+          package="blender-$VERSION-linux-x64"
+          (
+            cd "$RUNNER_TEMP"
+            curl -fsSLO --retry 3 "$base/$package.tar.xz"
+            curl -fsSL --retry 3 "$base/blender-$VERSION.sha256" |
+              grep " $package.tar.xz\$" | sha256sum -c -
+            tar -xJf "$package.tar.xz"
+          )
+          export BLENDER="$RUNNER_TEMP/$package/blender"
+          ./make_retriever.sh build
+          test -s build_retriever/retriever.blend
+          ./make_retriever.sh check
+          test -z "$(find build_retriever -name '*.png' -print -quit)"
