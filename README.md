@@ -97,10 +97,26 @@ blender -b --factory-startup --python-exit-code 1 -P src/retriever.py -- \
   --build-only --output build_retriever/retriever.blend
 ```
 
-Requires Blender 4.3 or later with NumPy bundled. The build creates actual mesh,
-hair curves, scene lighting, animation keyframes and camera markers, checks
-representative frames, and writes a .blend file. It produces no rendered
-images or video. GPU is not required for this code-only step.
+Use Blender 4.3 or 5.1 with bundled NumPy. For a quick check outside Blender,
+run `python3 src/test_retriever_motion.py -v` with Python 3.11 or newer.
+The scene build evaluates all 900 frames, checks planted paw transforms,
+camera cuts, ball framing during the pickup shot and continuity of the grip
+at frame 508. It saves the scene without invoking the renderer.
+
+### Picture settings
+
+The scene uses one sky and sun disc, AgX, adaptive Cycles sampling up to
+256 samples per pixel, and 16-bit PNG intermediates. The final MP4 uses
+8-bit 4:2:0 for playback compatibility. Build settings live in the saved
+scene. Set them before the build, for example
+
+```bash
+FILM_SCALE=2 RETRIEVER_SAMPLES=512 ./make_retriever.sh build
+```
+
+This selects 3840 × 2160 and a higher sample ceiling. Both increase render
+time and memory use. For 1080p at the default quality, omit both variables.
+Rebuild the scene after source changes. A GPU is optional for construction.
 
 When you are ready to render on your own machine, **explicitly** use:
 
@@ -116,9 +132,17 @@ film's frames. The output is `retriever_view.mp4`, intentionally silent. No
 sound or music is generated in either build or render. The original film's
 audio source is not altered.
 
-Source: `src/retriever_assets.py` (architectural set, procedural vegetation,
-pumpkins, materials), `src/retriever.py` (dog, gait, retrieval performance,
-camera blocking, lighting, build-only structural validation). Blender scene
-build and numerical transform validation are distinct from final visual
-review: no claim of photorealism, believable gait, or final render quality is
-made until frames have been reviewed. Signed: Dot (OpenAI), cloud.
+### Where to edit
+
+- `src/retriever_motion.py` defines the route, stance and swing, ground
+  heights, ball roll and pickup geometry. Keep ground heights in sync with
+  the dimensions of the walk and garden in `src/retriever_assets.py`.
+- `src/retriever_dog.py` constructs the body from connected cross sections,
+  samples hair roots by surface area and adds eyelids, paws, collar and tag.
+- `src/retriever.py` solves the leg joints, bakes the acting and eight
+  cameras, configures Cycles and validates the resulting scene.
+- `src/retriever_assets.py` builds the house, patch, trees and turf.
+
+For visual review later, inspect frames 305 (nose and rind), 508 (grip),
+620 (return stride) and 851 (eyes and coat). The build checks cannot judge
+fur shading, occlusion or whether the motion reads naturally.

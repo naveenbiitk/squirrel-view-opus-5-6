@@ -12,84 +12,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bpy
 import numpy as np
 from mathutils import Vector, Quaternion
-from bl import material
-from retriever_assets import build_yard, ellipsoid, pipe, joint, surface
+from retriever_assets import build_yard, ellipsoid, joint, pipe, surface
+from retriever_dog import dog
+from retriever_motion import (CONTACT, FPS, FRAMES, GRIP, LEGS, PICK_HEIGHT,
+                              PICK_PITCH, PICK_REACH, RADIUS, ROLL, foot, gait,
+                              rolling_ball, route, smooth, window)
 
-FPS, FRAMES = 30, 900
 ROOT = Path(__file__).resolve().parent.parent
-RNG = np.random.default_rng(211)
+UP = Vector((0, 0, 1))
+FORWARD = Vector((1, 0, 0))
+LEFT = Vector((0, 1, 0))
 
 
-def smooth(a,b,t):
-    u=np.clip((t-a)/(b-a),0,1)
-    return float(u*u*(3-2*u))
+def qx(a):
+    return Quaternion(FORWARD, a)
 
 
-# Timed body position and heading in degrees; moves remain in front yard,
-# across the walk, to the pumpkin and back. Never run through porch or patch.
-# Root interpolation is C1; stop at sniff and pickup instead of sliding.
-ROUTE = [
-    (0.0,-1.58,1.80,-55),(2.3,-1.58,1.80,-55),(3.9,-1.58,1.80,-6),
-    (6.2,.48,1.36,-8),(8.7,3.13,.60,0),(12.6,3.13,.60,0),
-    (13.8,3.13,.60,-73),(15.7,3.18,-.74,-90),(17.3,3.18,-.74,-90),
-    (19.0,3.18,-.74,-190),(22.0,.14,-.50,-210),
-    (25.0,-1.58,1.80,-236),(27.1,-1.58,1.80,-290),
-    (29.9667,-1.58,1.80,-290),
-]
-
-# Fore/hind leg positions (local +X forward); planted paws are broad and short.
-LEGS=[('front L',.285,.15,.57,0.),('front R',.285,-.15,.57,.50),
-      ('hind L',-.39,.145,.55,.50),('hind R',-.39,-.145,.55,0.)]
+def qy(a):
+    return Quaternion(LEFT, a)
 
 
-def route(t):
-    for k in range(len(ROUTE)-1):
-        a,b=ROUTE[k],ROUTE[k+1]
-        if t<=b[0]:
-            u=smooth(a[0],b[0],t)
-            xy=(1-u)*np.array(a[1:3])+u*np.array(b[1:3])
-            # tangent along path is used in running intervals but gaze may lead.
-            return xy, math.radians((1-u)*a[3]+u*b[3])
-    return np.array(ROUTE[-1][1:3]),math.radians(ROUTE[-1][3])
-
-
-def rot(a):
-    return np.array([[math.cos(a),-math.sin(a)],[math.sin(a),math.cos(a)]])
-
-
-def gait(t):
-    """World-space planting schedule: each pair of diagonal legs steps in turn.
-    A constant stance foot follows terrain, not the animation's moving pelvis.
-    Transitions fade stride excursion to zero outside move intervals."""
-    spans=[(2.3,8.7,.48),(12.6,15.7,.48),(17.3,27.1,.48)]
-    for a,b,cycle in spans:
-        if a<=t<=b:
-            amp=smooth(a,a+.45,t)*(1-smooth(b-.48,b,t))
-            return a,b,cycle,amp
-    return t,t,1.0,0.
-
-
-def foot(t, leg):
-    _,x,y,_,phase=leg
-    a,b,cycle,amp=gait(t)
-    xy,yaw=route(t)
-    default=xy+rot(yaw)@np.array([x,y])
-    if amp<=1e-6: return np.r_[default,.052]
-    u=(t-a)/cycle+phase
-    n=math.floor(u)
-    frac=u-n
-    # stance 0–.62; swing .62–1. Foot anchor is the nominal location at mid-stance.
-    t0=np.clip(a+(n-phase+.31)*cycle,a,b)
-    t1=np.clip(t0+cycle,a,b)
-    p0,h0=route(t0); p1,h1=route(t1)
-    f0=p0+rot(h0)@np.array([x,y])
-    f1=p1+rot(h1)@np.array([x,y])
-    f=(frac-.62)/.38
-    if f<=0: p=f0; z=.052
-    else:
-        f=min(f,1.0); blend=f*f*(3-2*f)
-        p=(1-blend)*f0+blend*f1; z=.052+.11*math.sin(math.pi*f)
-    return np.r_[(1-amp)*default+amp*p,.052+amp*(z-.052)]
+def qz(a):
+    return Quaternion(UP, a)
 
 
 def key(o,frame,loc=None,quat=None,scale=None):
@@ -105,254 +49,303 @@ def key(o,frame,loc=None,quat=None,scale=None):
         o.scale=scale; o.keyframe_insert('scale',frame=frame)
 
 
-def align_z(a,b):
-    v=Vector(b)-Vector(a)
-    return (Vector(a)+Vector(b))*.5,v.to_track_quat('Z','Y'),v.length
-
-
-def fur_color():
-    mat,t=material('retriever golden coat fibres')
-    if t is not None:
-        p=t.n('ShaderNodeBsdfHairPrincipled',model='CHIANG',parametrization='COLOR')
-        info=t.n('ShaderNodeHairInfo')
-        c=t.ramp(info.outputs['Random'],[(0,(.27,.12,.029)),(.40,(.52,.27,.075)),(.8,(.74,.51,.23)),(1,(.92,.77,.47))])
-        t.put(p.inputs['Color'],c)
-        p.inputs['Roughness'].default_value=.42
-        p.inputs['Radial Roughness'].default_value=.54
-        t.n('ShaderNodeOutputMaterial',{0:p})
-    return mat
-
-
-def fur(o,r,n,length,flow=(-1,0,-.3),seed=8):
-    """Real tapered hair curves follow the body, avoiding furry eyeballs/pads.
-    Groom on each anatomical mass, local geometry parented to that mass."""
-    g=np.random.default_rng(seed)
-    u=g.normal(0,1,(n,3)); u/=np.linalg.norm(u,axis=1,keepdims=True)
-    r=np.array(r); p=u*r
-    normal=u/r; normal/=np.linalg.norm(normal,axis=1,keepdims=True)
-    v=np.array(flow)[None,:]-.12*g.normal(0,1,(n,3))
-    v-=normal*(v*normal).sum(1,keepdims=True)
-    v/=np.maximum(np.linalg.norm(v,axis=1,keepdims=True),1e-9)
-    l=g.uniform(.50,1.45,(n,1))*length
-    P=np.stack([p-normal*.0006,p+normal*l*.28+v*l*.16,
-                p+normal*l*.43+v*l*.48,p+normal*l*.30+v*l*.91],1)
-    c=bpy.data.hair_curves.new(o.name+' groom'); c.add_curves([4]*n)
-    c.attributes['position'].data.foreach_set('vector',np.asarray(P,np.float32).ravel())
-    rad=c.attributes.get('radius') or c.attributes.new('radius','FLOAT','POINT')
-    rad.data.foreach_set('value',np.tile([.00065,.00048,.00026,.00004],n).astype(np.float32))
-    c.materials.append(fur_color())
-    hair=bpy.data.objects.new(o.name+' hair',c)
-    bpy.context.scene.collection.objects.link(hair); hair.parent=o
-    return hair
-
-
-def dog():
-    gold=surface('golden retriever coat',(.72,.46,.18),(.36,.18,.044),.87,19,.007)
-    pale=surface('cream feathering',(.78,.63,.34),(.46,.29,.105),.92,17,.007)
-    dark=surface('darker ears',(.47,.23,.053),(.24,.102,.023),.9,28,.005)
-    nose=surface('nose and lip leather',(.022,.016,.013),(.005,.004,.003),.35,55,.004)
-    eye=surface('deep brown iris',(.08,.035,.011),None,.16,0,0)
-    pupil=surface('black wet pupils',(.006,.004,.002),None,.09,0,0)
-    red=surface('oxblood collar',(.28,.016,.012),(.14,.01,.008),.56,18,.003)
-    metal=surface('brass identity tag',(.62,.36,.08),None,.31,0,0,.75)
-    root=joint('Retriever body root')
-    parts=[]
-    def mass(name,r,p,mat,groom=0,ln=.025,par=root,flow=(-1,0,-.3)):
-        o=ellipsoid(name,r,mat,par,p); parts.append(o)
-        if groom: fur(o,r,groom,ln,flow,seed=len(parts)*71)
-        return o
-    mass('ribcage',(.365,.166,.235),(0,0,.52),gold,5200,.034)
-    mass('deep chest',(.23,.175,.25),(.245,0,.505),pale,2500,.055,flow=(0,0,-1))
-    mass('tapered loin',(.245,.138,.168),(-.30,0,.54),gold,2800,.035)
-    mass('round croup',(.19,.155,.197),(-.43,0,.51),gold,1600,.033)
-    # neck is steered from shoulder to head each frame.
-    neck=mass('neck with ruff',(.145,.148,.21),(.33,0,.62),pale,2600,.062,flow=(0,0,-1))
-    head=joint('head pivot',root,(.37,0,.755))
-    mass('broad retriever skull',(.162,.113,.135),(0,0,0),gold,3000,.016,par=head)
-    mass('brow stop',(.105,.102,.099),(.095,0,.015),gold,800,.014,par=head)
-    mass('muzzle bridge',(.145,.079,.071),(.166,0,-.035),gold,1200,.012,par=head,flow=(1,0,-.1))
-    jaw=joint('jaw hinge',head,(.053,0,-.072))
-    mass('lower jaw',(.126,.067,.035),(.098,0,-.030),pale,350,.009,par=jaw)
-    mass('black nose',(.052,.067,.042),(.292,0,-.031),nose,par=head)
-    for s in [-1,1]:
-        mass('lip line',(.105,.014,.018),(.171,s*.069,-.079),nose,par=head)
-        mass('eye globe',(.038,.022,.032),(.060,s*.104,.054),eye,par=head)
-        mass('pupil',(.020,.012,.021),(.083,s*.119,.056),pupil,par=head)
-        # broad dropped ear with feathering, not upright squirrel ears.
-    ears=[]
-    for s in [-1,1]:
-        ear=joint('floppy ear '+str(s),head,(-.055,s*.104,.06))
-        o=mass('folded pinna '+str(s),(.085,.037,.151),(-.032,s*.023,-.096),dark,1700,.054,par=ear,flow=(0,0,-1))
-        o.rotation_euler.y=.26
-        ears.append(ear)
-    collar=pipe('leather collar',[(.34,.127*math.cos(a),.66+.128*math.sin(a)) for a in np.linspace(0,2*math.pi,45)],.018,red,root)
-    tag=mass('round brass tag',(.012,.041,.045),(.37,0,.51),metal,par=root)
-    tail=joint('tail base',root,(-.55,0,.56))
-    mass('tail plume base',(.18,.065,.085),(-.13,0,.065),gold,1300,.073,par=tail)
-    tailtip=joint('tail plume articulation',tail,(-.23,0,.075))
-    o=mass('tail plume taper',(.16,.054,.072),(-.10,0,.015),pale,1800,.075,par=tailtip)
-    o.rotation_euler.y=.30
-    tailmid=mass('tail tip',(.115,.037,.04),(-.235,0,.038),gold,570,.048,par=tailtip)
-    legs=[]
-    for i,(name,x,y,z,_) in enumerate(LEGS):
-        upper=mass(name+' shoulder/thigh',(.083 if i<2 else .113,.08,.5),(0,0,0),gold,
-                   1000,.029,par=None,flow=(0,0,-1))
-        lower=mass(name+' shin',(.052,.048,.5),(0,0,0),gold,
-                   700,.023,par=None,flow=(0,0,-1))
-        paw=joint(name+' paw anchor')
-        mass(name+' rounded paw',(.078,.055,.046),(.019,0,.0),gold,450,.014,par=paw)
-        for k in range(4):
-            mass(name+' toe '+str(k),(.029,.016,.025),(.068,(k-1.5)*.025,-.012),gold,60,.008,par=paw)
-            mass(name+' nail '+str(k),(.015,.008,.009),(.089,(k-1.5)*.025,-.018),nose,par=paw)
-        mass(name+' main pad',(.048,.039,.014),(.005,0,-.036),nose,par=paw)
-        legs.append((upper,lower,paw))
-    return root,neck,head,jaw,ears,tail,tailtip,legs
-
-
 def setup():
-    bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete(use_global=False)
-    sc=bpy.context.scene
-    sc.frame_start,sc.frame_end=0,FRAMES-1
-    sc.render.fps=FPS
-    scale=int(os.getenv('FILM_SCALE','1'))
-    sc.render.resolution_x,sc.render.resolution_y,sc.render.resolution_percentage=1920*scale,1080*scale,100
-    sc.render.engine='CYCLES'; sc.cycles.device='CPU'; sc.cycles.samples=64; sc.cycles.use_denoising=True
-    sc.cycles.max_bounces=8; sc.cycles.diffuse_bounces=4; sc.cycles.glossy_bounces=4
-    sc.render.use_motion_blur=True; sc.render.motion_blur_shutter=.40
-    sc.view_settings.view_transform='AgX'
-    # Soft warm afternoon sun + physically motivated sky, not flat uniform light.
-    world=bpy.data.worlds.new('suburban autumn sky'); sc.world=world; world.use_nodes=True
-    nt=world.node_tree; bg=nt.nodes.get('Background')
-    sky=nt.nodes.new('ShaderNodeTexSky'); sky.sky_type='NISHITA'
-    sky.sun_elevation=math.radians(32); sky.sun_rotation=math.radians(-115)
-    sky.sun_size=math.radians(1.9); sky.sun_intensity=1.0
-    if hasattr(sky,'sun_disc'): sky.sun_disc=False
-    sky.altitude=.18; sky.air_density=1.0; sky.dust_density=.65
-    nt.links.new(sky.outputs[0],bg.inputs[0]); bg.inputs['Strength'].default_value=.45
-    sun=bpy.data.lights.new('late afternoon sun','SUN'); sun.energy=1.6; sun.angle=.075
-    o=bpy.data.objects.new('sunlight',sun); sc.collection.objects.link(o)
-    o.rotation_euler=Vector((.55,.73,-.53)).to_track_quat('-Z','Y').to_euler()
+    bpy.ops.object.select_all(action='SELECT')
+    bpy.ops.object.delete(use_global=False)
+    sc = bpy.context.scene
+    sc.frame_start, sc.frame_end = 0, FRAMES-1
+    r = sc.render
+    r.fps = FPS
+    scale = int(os.getenv('FILM_SCALE', '1'))
+    if scale not in (1, 2):
+        raise ValueError('Use FILM_SCALE=1 (1080p) or 2 (4K)')
+    r.resolution_x, r.resolution_y, r.resolution_percentage = 1920*scale, 1080*scale, 100
+    r.engine = 'CYCLES'
+    c = sc.cycles
+    c.device = 'CPU'
+    c.samples = int(os.getenv('RETRIEVER_SAMPLES', '256'))
+    c.use_adaptive_sampling = True
+    c.adaptive_threshold = .008
+    c.adaptive_min_samples = min(32, c.samples)
+    c.use_denoising = True
+    c.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
+    c.max_bounces, c.diffuse_bounces, c.glossy_bounces = 10, 4, 5
+    c.transparent_max_bounces = 12
+    c.sample_clamp_indirect = 8.
+    r.use_motion_blur = True
+    r.motion_blur_shutter = .38
+    r.image_settings.file_format = 'PNG'
+    r.image_settings.color_depth = '16'
+    r.image_settings.color_mode = 'RGB'
+    sc.view_settings.view_transform = 'AgX'
+    # A single finite solar disc supplies the key, reflections and penumbra.
+    # Low warm backlight through the maple, cool open sky under the jaw.
+    world = bpy.data.worlds.new('October afternoon')
+    sc.world = world
+    world.use_nodes = True
+    nt = world.node_tree
+    bg = nt.nodes.get('Background')
+    sky = nt.nodes.new('ShaderNodeTexSky')
+    models = sky.bl_rna.properties['sky_type'].enum_items.keys()
+    sky.sky_type = next(m for m in ('MULTIPLE_SCATTERING', 'NISHITA', 'SINGLE_SCATTERING')
+                        if m in models)
+    sky.sun_elevation = math.radians(27)
+    sky.sun_rotation = math.radians(-112)
+    sky.sun_size = math.radians(.65)
+    sky.sun_intensity = .85
+    sky.sun_disc = True
+    sky.altitude = .18
+    sky.air_density = 1.
+    sky.dust_density = 1.45
+    nt.links.new(sky.outputs[0], bg.inputs[0])
+    bg.inputs['Strength'].default_value = .24
     return sc
 
 
-def camera(name,lens):
-    d=bpy.data.cameras.new(name); d.lens=lens; d.sensor_width=36
-    d.clip_start=.018; d.clip_end=100
-    d.dof.use_dof=True; d.dof.aperture_fstop=5.6
-    o=bpy.data.objects.new(name,d); bpy.context.scene.collection.objects.link(o)
-    return o
+def ball_rig():
+    felt = surface('chartreuse wool felt', (.53,.66,.046), (.24,.35,.012), .98, 150, .00075)
+    seam = surface('cotton seam', (.78,.76,.52), (.54,.53,.35), .96, 210, .0004)
+    ball = joint('lost tennis ball')
+    ellipsoid('brushed felt', (RADIUS,)*3, felt, ball, seg=64, rings=40)
+    # Continuous wavy seam on a sphere, with the long lobes on opposite sides.
+    points = []
+    for a in np.linspace(0, math.tau, 161):
+        latitude = .89*math.cos(2*a)
+        r = (RADIUS-.00068)*math.cos(latitude)
+        points.append((r*math.cos(a), r*math.sin(a), (RADIUS-.00068)*math.sin(latitude)))
+    pipe('inlaid ball seam', points, .00138, seam, ball)
+    # Submillimetre nap breaks up the silhouette in the pickup shot.
+    rng = np.random.default_rng(31)
+    n = 13500
+    d = rng.normal(size=(n, 3))
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    tangent = np.cross(d, rng.normal(size=d.shape))
+    points = np.stack((d*(RADIUS-.0001), d*(RADIUS+.00036)+tangent*.00022,
+                       d*(RADIUS+rng.uniform(.0003,.0009,(n,1)))+tangent*.00045), axis=1)
+    data = bpy.data.hair_curves.new('felt nap')
+    data.add_curves([3]*n)
+    data.attributes['position'].data.foreach_set('vector', points.astype('f').ravel())
+    radius = data.attributes.get('radius') or data.attributes.new('radius','FLOAT','POINT')
+    radius.data.foreach_set('value', np.tile([.000057,.000042,.000013], n).astype('f'))
+    data.materials.append(felt)
+    nap = bpy.data.objects.new('felt fibres', data)
+    bpy.context.scene.collection.objects.link(nap)
+    nap.parent = ball
+    return ball
 
 
-def cam_key(cam,frame,position,look,fstop=None):
-    if cam.name != active_camera(frame): return
-    p=Vector(position); q=(Vector(look)-p).to_track_quat('-Z','Y')
-    key(cam,frame,p,q); d=cam.data
-    d.dof.focus_distance=max(.08,(Vector(look)-p).length)
-    d.dof.keyframe_insert('focus_distance',frame=frame)
-    if fstop:
-        d.dof.aperture_fstop=fstop; d.dof.keyframe_insert('aperture_fstop',frame=frame)
+def pose_leg(frame, index, bones, body, rotation, stride, amp):
+    """Work in the dog's sagittal plane, allowing lateral reach in a turn."""
+    upper, lower, pastern, paw = bones
+    leg = LEGS[index]
+    _, x, y, z, offset = leg
+    px, py, pz, yaw, toe, _ = foot(frame/FPS, leg)
+    front = index < 2
+    ankle = Vector((px, py, pz))
+    # Shoulder blade slides on the ribs. A rear hock extends back beyond the stifle.
+    reach = math.sin(math.tau*(stride+offset-.05))*amp
+    socket = body + rotation @ Vector((x+(.028 if front else .012)*reach, y, z))
+    axis = rotation @ FORWARD
+    hock = ankle + qz(yaw) @ qy(-toe*.7) @ Vector(
+        (-.022, 0, .086) if front else (-.062, 0, .139))
+    # Intersect the two bone-length spheres. Use a forward pole for the
+    # stifle, a rear-facing one for the elbow, even as the animal turns.
+    line = hock - socket
+    dist = line.length
+    line.normalize()
+    pole = (axis - line*axis.dot(line)).normalized()
+    a, b = (.214, .267) if front else (.219, .213)
+    along = (a*a-b*b+dist*dist)/(2*dist)
+    bend = math.sqrt(max(.0004, a*a-along*along))
+    mid = socket + line*along + pole*(bend if not front else -bend)
+    for bone, top, bottom in ((upper,socket,mid), (lower,mid,hock), (pastern,hock,ankle)):
+        vec = top-bottom
+        # A minimal swing on the local up axis avoids a twisting fur seam.
+        q = UP.rotation_difference(vec.normalized()) @ rotation
+        key(bone, frame, (top+bottom)*.5, q, (1,1,vec.length))
+    key(paw, frame, ankle, qz(yaw) @ qy(toe))
 
 
-CUTS=[(0,'porch establishing'),(112,'dog eye view'),(258,'pumpkin macro'),
-      (377,'dog eye view'),(450,'pickup close'),(525,'tracking return'),
-      (686,'dog eye view'),(770,'homecoming')]
+CUTS = [(0,'porch establishing',36), (112,'trot POV',19),
+        (258,'pumpkin close',52), (377,'ball POV',18),
+        (450,'pickup close',46), (525,'tracking return',39),
+        (686,'return POV',19), (770,'homecoming',48)]
+
+
+def camera_rig(sc):
+    cams = {}
+    for start, name, lens in CUTS:
+        d = bpy.data.cameras.new(name)
+        d.lens, d.sensor_width = lens, 36
+        d.clip_start, d.clip_end = .012, 150.
+        d.dof.use_dof = True
+        d.dof.aperture_blades = 9
+        cam = bpy.data.objects.new(name, d)
+        sc.collection.objects.link(cam)
+        sc.timeline_markers.new(name, frame=start).camera = cam
+        cams[name] = cam
+    sc.camera = cams[CUTS[0][1]]
+    return cams
+
 
 def active_camera(f):
-    return next(n for k,n in reversed(CUTS) if f>=k)
+    return next(n for k,n,_ in reversed(CUTS) if f >= k)
+
+
+def shoot(cams, f, body, yaw, head_pos, head_q, ball_pos):
+    """Physical camera positions, independent optical focus and aiming points."""
+    t = f/FPS
+    cam = cams[active_camera(f)]
+    center = body + UP*.48
+    nose = head_pos + head_q @ Vector((.327,0,-.026))
+    eye = head_pos + head_q @ Vector((.145,0,.097))
+    if cam.name.endswith('POV'):
+        pos = eye
+        # Keep horizon stable. Anticipate the next turn with the gaze.
+        future = route(t+.22)[2]
+        forward = qz(.65*yaw+.35*future) @ FORWARD
+        aim = eye + forward*2.1 - UP*.73
+        focus = aim
+        stop = 8.
+        if f < 258:
+            # A gentle rack onto the rind as it fills the lower frame.
+            fruit = Vector((3.88,.6,.25))
+            w = smooth(6.55,8.41,t)
+            aim = aim.lerp(fruit+UP*.14, .84*w)
+            focus = focus.lerp(fruit, w)
+        elif f < 450:
+            # Follow the actual rolling ball, then cut before the steep dive.
+            w = smooth(12.57,13.43,t)
+            aim = aim.lerp(ball_pos+UP*.10, w)
+            focus = focus.lerp(ball_pos, w)
+        else:
+            aim = aim.lerp(Vector((-.78,3.15,.92)), .67*smooth(23.2,25.,t))
+    elif f < 112:
+        u = smooth(0,4,t)
+        pos = Vector((-3.85+.74*u, -1.65+.58*u, 1.14-.49*u))
+        aim = center + Vector((.48,0,.18))
+        focus, stop = head_pos, 4.
+    elif f < 377:
+        u = smooth(8.35,12.9,t)
+        pos = Vector((3.21+.48*u,-1.12+.28*u,.48-.21*u))
+        aim = Vector((3.74,.6,.39)).lerp(nose, .29)
+        focus, stop = nose.lerp(Vector((3.82,.59,.23)), .33), 5.6
+    elif f < 525:
+        u = smooth(15.,16.94,t)
+        pos = Vector((4.98-.64*u,-1.90+.26*u,.38-.23*u))
+        aim = nose.lerp(ball_pos,.51) + UP*(.03+.055*u)
+        focus, stop = nose.lerp(ball_pos, .68), 6.3
+    elif f < 686:
+        # Track on the street side, avoiding a whip around the turning dog.
+        u = smooth(17.5,22.8,t)
+        pos = center + Vector((-1.62+1.94*u,-2.35-.44*u,.14+.24*u))
+        aim = center.lerp(head_pos,.27)
+        focus, stop = head_pos, 4.5
+    else:
+        u = smooth(25.6,30.,t)
+        pos = Vector((-4.15+.91*u,-.62+.87*u,.61+.15*u))
+        aim = center.lerp(head_pos,.54) + UP*.02
+        focus, stop = eye, 4.
+    rotation = (aim-pos).to_track_quat('-Z','Y')
+    key(cam, f, pos, rotation)
+    dof = cam.data.dof
+    # Focus distance is measured down the optical axis, even off-centre.
+    dof.focus_distance = max(.08,(focus-pos).dot((aim-pos).normalized()))
+    dof.aperture_fstop = stop
+    dof.keyframe_insert('focus_distance', frame=f)
+
+
+def blink(t):
+    return max(window(b-.061,b,b+.024,b+.127,t)
+               for b in (1.13, 3.49, 8.87, 11.58, 15.93, 17.22, 21.58, 26.87, 29.45))
+
+
+def performance(rig, ball, cams):
+    root,neck,head,jaw,ears,tail,tailtip,legs,lids,tag = rig
+    spin_axis = Vector((ROLL[1],-ROLL[0],0)).normalized()
+    grip_q = qz(route(CONTACT)[2]) @ qy(PICK_PITCH)
+    # Record the final orientation relative to the mouth so the seam cannot pop.
+    hold = grip_q.inverted() @ Quaternion(spin_axis,rolling_ball(CONTACT)[1])
+    for f in range(FRAMES):
+        t = f/FPS
+        x,y,yaw = route(t)
+        stride, amp = gait(t)
+        phase = math.tau*stride
+        sniff = window(8.72,9.59,11.53,12.55,t)
+        pick = smooth(15.47,CONTACT,t)*(1-smooth(CONTACT,17.68,t))
+        settle = smooth(26.65,28.52,t)
+        attentive = window(1.35,2.34,2.83,3.72,t)
+        # Two pairs of short nasal draws with different amplitude, followed by a look up.
+        draw = sum(a*math.exp(-((t-b)/.104)**2) for a,b in
+                   ((.9,9.8),(1.,10.17),(.64,10.77),(.51,11.04)))
+        breath = math.sin(3.24*t+.19*math.sin(t))
+        bob = .013*amp*math.sin(2*phase-.39)
+        shift = .012*amp*math.sin(phase+.3)
+        root_z = bob+.0038*breath-.019*sniff-.047*pick
+        facing = qz(yaw)
+        body = Vector((x,y,root_z)) + facing @ (LEFT*shift)
+        key(root,f,body,facing)
+        # Look towards movement before the shoulders rotate. No procedural
+        # offsets at grip closure: the pickup has a single solved pose.
+        lead = route(t+.27)[2]-yaw
+        search = window(12.5,13.95,15.48,16.83,t)
+        head_yaw = (lead+.19*attentive+.047*sniff*math.sin(5.3*t)
+                    +.13*search+.029*math.sin(2.25*t))*(1-pick)
+        tilt = (.15*attentive+.13*window(27.31,28.08,28.84,29.59,t)
+                +.028*amp*math.sin(phase-.55))*(1-pick)
+        pitch = (.105+.028*breath+.024*amp*math.sin(2*phase-.92)
+                 +.535*sniff+.025*draw+.47*search-.17*settle)
+        pitch += (PICK_PITCH-pitch)*pick
+        local_q = qz(head_yaw) @ qy(pitch) @ qx(tilt)
+        hp = Vector((.373+.011*sniff+.009*draw, .036*math.sin(head_yaw),
+                     .746-.282*sniff-.007*draw+.014*settle-.086*search-.55*bob))
+        hp = hp.lerp(Vector((PICK_REACH,0,PICK_HEIGHT-root_z)), pick)
+        key(head,f,hp,local_q)
+        for lid in lids:
+            lid.value = blink(t)
+            lid.keyframe_insert('value',frame=f)
+        opening = .043+.023*(1+math.sin(10.3*t))*amp
+        opening *= 1-.9*sniff
+        opening += (.414-opening)*smooth(15.59,16.71,t)
+        opening -= .094*smooth(16.71,CONTACT,t)
+        key(jaw,f,quat=qy(opening))
+        base = Vector((.224,0,.542))
+        delta = hp-base
+        collar_pitch = math.atan2(delta.x,delta.z)
+        neck_q = qy(collar_pitch) @ qx(-math.asin(delta.y/delta.length))
+        key(neck,f,(base+hp)*.5,neck_q,(1,1,(delta.length+.149)/.42))
+        key(tag,f,quat=qy(-collar_pitch+.18*amp*math.sin(2*phase-.35)) @
+            qx(.17*amp*math.sin(phase-.25)+.031*breath))
+        for j,ear in enumerate(ears):
+            side = 2*j-1
+            flick = .22*window(1.78+.09*j,1.92+.09*j,1.98+.09*j,2.18+.09*j,t)
+            spread = .115+flick+.098*amp*(1+math.sin(2*phase-.9+.37*j))
+            key(ear,f,quat=qx(side*spread) @ qy(-.66*pitch+.112*amp*math.sin(phase+.48*j)))
+        wag_phase = 6.5*t+.58*math.sin(2.1*t)
+        energy = .19+.29*attentive+.14*amp+.24*settle+.15*sniff
+        key(tail,f,quat=qz(energy*math.sin(wag_phase)) @ qy(-.19+.18*amp+.20*settle+.08*breath))
+        key(tailtip,f,quat=qz(.72*energy*math.sin(wag_phase-.92)) @ qy(.14*math.sin(wag_phase-.65)))
+        for i,bones in enumerate(legs):
+            pose_leg(f,i,bones,body,facing,stride,amp)
+        head_pos = body + facing @ hp
+        head_q = facing @ local_q
+        if t < CONTACT:
+            pos, spin = rolling_ball(t)
+            ball_pos, ball_q = Vector(pos), Quaternion(spin_axis,spin)
+        else:
+            ball_pos = head_pos + head_q @ Vector(GRIP)
+            ball_q = head_q @ hold
+        key(ball,f,ball_pos,ball_q)
+        shoot(cams,f,body,yaw,head_pos,head_q,ball_pos)
+
 
 def build():
-    sc=setup(); build_yard(); print('Yard built',flush=True)
-    root,neck,head,jaw,ears,tail,tailtip,legs=dog(); print('Dog rig built',flush=True)
-    tennis=surface('worn tennis ball felt',(.48,.60,.036),(.29,.37,.015),.98,90,.003)
-    seam=surface('tennis ball cotton seam',(.84,.82,.60),None,.95,0,0)
-    ball=joint('lost tennis ball')
-    ellipsoid('fuzzy ball',(.034,.034,.034),tennis,ball)
-    pipe('curved ball seam',[(.0345*math.sin(a)*math.cos(.55*math.sin(2*a)),
-         .0345*math.sin(a)*math.sin(.55*math.sin(2*a)),.0345*math.cos(a))
-         for a in np.linspace(0,2*math.pi,65)],.0015,seam,ball)
-    cams={n:camera(n,l) for n,l in [('porch establishing',43),('dog eye view',22),
-                                     ('pumpkin macro',43),('pickup close',46),('tracking return',39),('homecoming',50)]}
-    # Cut on action and gaze. Eye camera remains behind nose, pitched at gaze,
-    # so muzzle and paw glimpses sell physical POV, not a drone glide.
-    cuts=CUTS
-    for f,n in cuts:
-        m=sc.timeline_markers.new(n,frame=f); m.camera=cams[n]
-    sc.camera=cams[cuts[0][1]]
-    qz=lambda a:Quaternion((0,0,1),a)
-    qy=lambda a:Quaternion((0,1,0),a)
-    qx=lambda a:Quaternion((1,0,0),a)
-    contact=508/FPS
-    # Sample every frame: no faceted camera/head motion at shutter midpoints.
-    for f in range(FRAMES):
-        if f%150==0: print('Baking frame',f,flush=True)
-        t=f/FPS; xy,yaw=route(t); a,b,cycle,amp=gait(t)
-        stride=(t-a)/cycle; bob=.013*amp*math.sin(4*math.pi*stride)
-        sniff=smooth(8.76,9.45,t)*(1-smooth(11.5,12.55,t))
-        pickup=smooth(15.75,contact,t)*(1-smooth(contact,17.55,t))
-        settle=smooth(26.8,28.6,t)
-        rootz=bob-.022*sniff-.034*pickup
-        key(root,f,(xy[0],xy[1],rootz),qz(yaw))
-        # Lower the neck for a genuine ground pickup. Mouth coordinate:
-        # head + R_y(pitch) @ (.286, 0, -.108).
-        pitch=.16+.55*sniff+.83*pickup-.25*settle
-        hp=np.array([.37+.10*sniff+.115*pickup,0,
-                     .755-.285*sniff-.444*pickup+.025*settle])
-        # at contact, mouth centre is .034 m above grass (solve exactly)
-        if pickup>0:
-            aimed_pitch=.99
-            z_at_contact=.034+.286*math.sin(aimed_pitch)+.108*math.cos(aimed_pitch)+.034
-            hp[2]=(1-pickup)*(.755-.285*sniff+.025*settle)+pickup*z_at_contact
-        key(head,f,hp,qy(pitch))
-        # Active jaw opening as the ball approaches; holding angle thereafter.
-        open_angle=.42*smooth(15.7,contact,t)-.15*smooth(contact,17.35,t)
-        key(jaw,f,quat=qy(open_angle))
-        # neck reaches down with head, not disconnected.
-        nloc,nq,nlen=align_z((.235,0,.55),hp)
-        key(neck,f,nloc,nq,(1,1,max(.34,nlen+.14)/.42))
-        for j,ear in enumerate(ears):
-            s=1 if j else -1
-            k=.16*amp*math.sin(2*math.pi*stride+j*.7)+.05*math.sin(t*4+j)
-            key(ear,f,quat=qx(s*(.15+k))@qy(.12*math.sin(2*math.pi*stride+j)*amp))
-        wag=.37*math.sin(t*6.5)*(.45+.55*sniff+.4*settle)
-        key(tail,f,quat=qz(wag)@qy(-.12+.16*math.sin(t*3.3)))
-        key(tailtip,f,quat=qz(.28*math.sin(t*6.5-.8)))
-        for i,((upper,lower,paw),leg) in enumerate(zip(legs,LEGS)):
-            _,x,y,z,_=leg
-            sh=np.r_[xy+rot(yaw)@np.array([x,y]),z+rootz]
-            ft=foot(t,leg)
-            # Knee/elbow bends opposite (front elbow rearward; hind knee forward).
-            mid=(sh+ft)*.5
-            mid[:2]+=rot(yaw)@np.array([(-.052 if i<2 else .105)*(.78+amp*.22),0])
-            ul,uq,us=align_z(mid,sh); ll,lq,ls=align_z(ft,mid)
-            key(upper,f,ul,uq,(1,1,us+.055)); key(lower,f,ll,lq,(1,1,ls+.045))
-            key(paw,f,ft,qz(yaw))
-        mouthlocal=hp+np.array(qy(pitch)@Vector((.286,0,-.108)))
-        mxy=xy+rot(yaw)@mouthlocal[:2]
-        carried=(mxy[0],mxy[1],rootz+mouthlocal[2])
-        # Ball lies exactly below the final mouth position; rolls on turf
-        # before the dog retrieves it. Subsequent movement is mouth-relative.
-        atxy,atyaw=route(contact)
-        pick_hp=np.array([.485,0,.034+.286*math.sin(.99)+.108*math.cos(.99)+.034])
-        pick_m=pick_hp+np.array(qy(.99)@Vector((.286,0,-.108)))
-        pickxy=atxy+rot(atyaw)@pick_m[:2]
-        rolling=1-smooth(12.8,15.3,t)
-        ballpos=(pickxy[0]+.68*rolling,pickxy[1]-.16*rolling,.034)
-        if t>=contact: ballpos=carried
-        if t<contact: key(ball,f,ballpos,qx(rolling*20))
-        else: key(ball,f,ballpos,qz(yaw)@qy(pitch))
-        # POV: camera between two canine eyes, just forward of brow.
-        hlo=hp+np.array(qy(pitch)@Vector((.15,0,.108)))
-        eye=np.r_[xy+rot(yaw)@hlo[:2],rootz+hlo[2]]
-        ahead=np.r_[rot(yaw)@np.array([1.,0]),0.]
-        side=np.r_[rot(yaw)@np.array([0,1.]),0.]
-        look=eye+ahead*2.3+np.array([0,0,-.29-.90*sniff-.85*pickup+.60*settle])
-        cam_key(cams['dog eye view'],f,eye,look,5.6)
-        center=np.r_[xy,.55+rootz]
-        cam_key(cams['porch establishing'],f,(-3.85+.22*t,-.85+.14*t,1.52-.12*t),center+[.45,0,.08],5.0)
-        cam_key(cams['pumpkin macro'],f,(3.3+.18*(t-8.6),-1.20+.08*(t-8.6),.54+.025*(t-8.6)),(3.78,.61,.37),7.1)
-        cam_key(cams['pickup close'],f,(4.65,-2.1+.055*(t-15),.48),(.19+xy[0],xy[1]-.27,.29),5.6)
-        cam_key(cams['tracking return'],f,center-ahead*.35-side*2.12+[0,0,.36],center+ahead*.18,5.6)
-        cam_key(cams['homecoming'],f,(-3.5,-.62+.065*(t-25.6),1.12),center+[.19,0,.13],5.0)
+    sc = setup()
+    build_yard()
+    print('Yard built', flush=True)
+    rig = dog(LEGS)
+    print('Dog rig built', flush=True)
+    performance(rig,ball_rig(),camera_rig(sc))
     # Key interpolation linear between consecutive frames; no overshoot in feet.
     # Blender 4.3+ legacy actions API; 5.x layered action fallback.
     for action in bpy.data.actions:
@@ -368,33 +361,50 @@ def build():
 
 
 def verify(sc):
-    """No-render structural checks at shot boundaries and representative frames."""
-    assert sc.frame_end-sc.frame_start+1==900 and sc.render.fps==30
-    assert len(sc.timeline_markers)==8
-    assert bpy.data.objects.get('Retriever body root') and bpy.data.objects.get('lost tennis ball')
-    assert len([x for x in bpy.data.objects if x.name.startswith('pumpkin ') and not x.name.endswith('stem')])>=10
-    assert any(o.type=='CURVES' for o in bpy.data.objects)
-    dogroot=bpy.data.objects['Retriever body root']
-    for f in (0,112,177,258,315,377,450,508,525,686,770,899):
-        sc.frame_set(f); bpy.context.view_layer.update()
-        assert sc.camera is not None and sc.camera.name==active_camera(f), (f,sc.camera.name)
-        assert np.all(np.isfinite(dogroot.matrix_world))
-        for name in ('front L','front R','hind L','hind R'):
-            p=bpy.data.objects[name+' paw anchor'].matrix_world.translation
-            assert p.z>=.050-1e-5, (f,name,p.z)
-        assert bpy.data.objects['lost tennis ball'].matrix_world.translation.z>=.024, f
-    sc.frame_set(508); bpy.context.view_layer.update()
-    mouth=bpy.data.objects['head pivot'].matrix_world @ Vector((.286,0,-.108))
-    ball=bpy.data.objects['lost tennis ball'].matrix_world.translation
-    assert (mouth-ball).length<.0001, ('ball pickup separation', (mouth-ball).length)
-    assert abs(ball.z-.034)<.0001, ('ball pickup height',ball.z)
-    # Confirm the ball did not teleport from a distant location to the mouth.
-    sc.frame_set(507); bpy.context.view_layer.update()
-    prior=bpy.data.objects['lost tennis ball'].matrix_world.translation
-    assert (prior-ball).length < .005, ('pickup frame discontinuity',(prior-ball).length)
+    """Inspect evaluated transforms on every frame, without invoking Cycles."""
+    assert sc.frame_end-sc.frame_start+1 == FRAMES and sc.render.fps == FPS
+    assert len(sc.timeline_markers) == len(CUTS)
+    objects = bpy.data.objects
+    assert sum(o.name.startswith('pumpkin ') and o.type == 'MESH'
+               and not o.name.endswith('stem') for o in objects) >= 10
+    strand_count = sum(len(o.data.curves) for o in objects if o.type == 'CURVES')
+    assert strand_count >= 150000, strand_count
+    head = objects['head pivot']
+    ball = objects['lost tennis ball']
+    last = None
+    worst = 0.
+    for f in range(FRAMES):
+        sc.frame_set(f)
+        cam = sc.camera
+        assert cam is not None and cam.name == active_camera(f), f
+        assert np.all(np.isfinite(cam.matrix_world)) and cam.data.dof.focus_distance > .07, f
+        for leg in LEGS:
+            p = objects[leg[0]+' paw anchor'].matrix_world.translation
+            expected = Vector(foot(f/FPS, leg)[:3])
+            assert (p-expected).length < .0001, (f,leg[0],p,expected)
+        p = ball.matrix_world.translation.copy()
+        q = ball.matrix_world.to_quaternion()
+        assert p.z >= RADIUS-.0001, (f,p.z)
+        if f/FPS >= CONTACT:
+            grip = head.matrix_world @ Vector(GRIP)
+            assert (grip-p).length < .0001, (f,grip,p)
+        if f == round(CONTACT*FPS):
+            assert abs(p.z-RADIUS) < .0001
+            assert (p-last[0]).length < .0001, 'ball jumped at pickup'
+            assert abs(q.dot(last[1])) > .99999, 'seam jumped at pickup'
+        last = (p,q)
+        # Bound the ball in normalized camera coordinates through the close-up.
+        if 450 <= f < 525:
+            local = cam.matrix_world.inverted() @ p
+            assert local.z < -cam.data.clip_start
+            half_width = -local.z*cam.data.sensor_width/(2*cam.data.lens)
+            edge = max(abs(local.x)+RADIUS, (abs(local.y)+RADIUS)*16/9)/half_width
+            worst = max(worst,edge)
+            assert edge < 1., ('ball clipped by frame', f, edge)
     sc.frame_set(0)
-    print('BUILD-ONLY VALIDATED:',len(sc.objects),'objects;',len(bpy.data.actions),
-          'animations;',len(sc.timeline_markers),'camera cuts; 900 frames at 30fps. No render.',flush=True)
+    print(f'Checked {strand_count:,} strands, {len(sc.objects)} objects, '
+          f'{len(CUTS)} shots and {FRAMES} frames. Pickup framing extent {worst:.3f}. '
+          'No render.',flush=True)
 
 
 def main():
