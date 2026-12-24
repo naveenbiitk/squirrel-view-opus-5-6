@@ -74,7 +74,7 @@ fence, driveway and concrete walk, individual grass blades and red/gold maple
 leaves. Warm low-angle afternoon sunlight, a physical sky, a real scale set.
 The retriever has a broad skull, floppy feathered ears, black nose, four
 articulated legs and rounded four-toed paws, a swinging plume tail, and tapered
-golden/cream coat fibers. The low eye-level camera sits above the brow so that
+golden/cream coat fibers. The low eye-level camera sits just ahead of the brow so that
 muzzle and paw motion belong to the same animal as the exterior shots.
 
 | Time | Story / shot |
@@ -117,6 +117,8 @@ FILM_SCALE=2 RETRIEVER_SAMPLES=512 ./make_retriever.sh build
 This selects 3840 × 2160 and a higher sample ceiling. Both increase render
 time and memory use. For 1080p at the default quality, omit both variables.
 Rebuild the scene after source changes. A GPU is optional for construction.
+The branch workflow builds with checksum-verified Blender 4.3.2 and 5.1.2
+on Linux. It saves a temporary scene on each runner and produces no frames.
 
 When you are ready to render on your own machine, **explicitly** use:
 
