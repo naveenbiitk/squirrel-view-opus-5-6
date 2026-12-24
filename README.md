@@ -63,7 +63,7 @@ This project is licensed under the [MIT License](LICENSE).
 
 ## Retriever View — autumn suburban edition
 
-An independent 30-second, 1920 × 1080, 30 fps companion film. It replaces the
+A 30-second, 30 fps companion film. The default is 1080 × 1920 for Shorts and Reels. It replaces the
 squirrel's tree-climbing adventure with a domestic golden retriever discovering
 a pumpkin patch and retrieving a tennis ball in a warm, early-autumn American
 front yard. The existing squirrel film and rebuild scripts remain intact.
@@ -88,54 +88,95 @@ muzzle and paw motion belong to the same animal as the exterior shots.
 | 22.9–25.7 s | Canine eye-level homeward movement |
 | 25.7–30 s | A quiet homecoming exterior with the ball and a wagging tail |
 
-### Build without rendering
+### Build and check without rendering
+
+Use Blender 4.3 or 5.1 with bundled NumPy. Set `BLENDER` to the executable
+path if it is outside your PATH. From the repository root, run
 
 ```bash
-./make_retriever.sh                 # same as ./make_retriever.sh build
-# or:
-blender -b --factory-startup --python-exit-code 1 -P src/retriever.py -- \
-  --build-only --output build_retriever/retriever.blend
+./make_retriever.sh build
+./make_retriever.sh check
 ```
 
-Use Blender 4.3 or 5.1 with bundled NumPy. For a quick check outside Blender,
-run `python3 src/test_retriever_motion.py -v` with Python 3.11 or newer.
-The scene build evaluates all 900 frames, checks planted paw transforms,
-camera cuts, ball framing during the pickup shot and continuity of the grip
-at frame 508. It saves the scene without invoking the renderer.
+The default is **vertical social**. Build saves one scene at
+`build_retriever/retriever.blend`. Check reopens it and reports dimensions,
+device choice, per-shot sample caps and persistent data. Neither step renders
+images. The build evaluates all 900 frames, checking foot placement, camera
+cuts, grip continuity and the projected positions of the main subjects.
+Portrait uses eight separately framed cameras. The close-up checks reserve
+space beside and below the nose and ball for interface overlays.
 
-### Picture settings
+### Choose a target at build time
 
-The scene uses one sky and sun disc, AgX, adaptive Cycles sampling up to
-256 samples per pixel, and 16-bit PNG intermediates. The final MP4 uses
-8-bit 4:2:0 for playback compatibility. Build settings live in the saved
-scene. Set them before the build, for example
+| QUALITY | Vertical frame | Motion / detail cap | Minimum samples | Noise threshold | Max bounces | PNG |
+|---|---|---|---|---|---|---|
+| preview | 540 × 960 | 16 / 16 | 4 | 0.060 | 3 | 8-bit |
+| social (default) | 1080 × 1920 | 64 / 128 | 8 | 0.018 | 6 | 8-bit |
+| cinematic | 1080 × 1920 | 256 / 256 | 32 | 0.008 | 10 | 16-bit |
+
+All profiles use adaptive sampling and denoising. Social raises the cap for
+the pumpkin, pickup and homecoming close-ups. Preview disables motion blur
+and depth of field to check timing quickly. Fine hair and shadow detail can
+look noisier at lower settings. Actual render time depends on the device
+and how quickly each region reaches the noise threshold.
+
+Choose **one** of these builds. Each replaces the current saved scene.
 
 ```bash
-FILM_SCALE=2 RETRIEVER_SAMPLES=512 ./make_retriever.sh build
+QUALITY=preview ./make_retriever.sh build
+FORMAT=vertical QUALITY=social ./make_retriever.sh build
+FORMAT=landscape QUALITY=cinematic ./make_retriever.sh build
 ```
 
-This selects 3840 × 2160 and a higher sample ceiling. Both increase render
-time and memory use. For 1080p at the default quality, omit both variables.
-Rebuild the scene after source changes. A GPU is optional for construction.
-The branch workflow builds with checksum-verified Blender 4.3.2 and 5.1.2
-on Linux. It saves a temporary scene on each runner and produces no frames.
+- `FORMAT=landscape` restores the original 16:9 camera compositions and swaps
+  the frame dimensions in the table.
+- `FILM_SCALE=2` doubles both dimensions. Social and cinematic then produce
+  2160 × 3840 in portrait or 3840 × 2160 in landscape.
+- `RETRIEVER_SAMPLES=48` sets one cap across all shots. The adaptive minimum
+  is clamped to this cap.
+- `RETRIEVER_PERSISTENT=0` disables scene data reuse between frames if
+  memory is tight. This setting defaults to 1.
 
-When you are ready to render on your own machine, **explicitly** use:
+### Render or resume
+
+After building, use the same saved scene for rendering. This step also
+requires Python 3 and ffmpeg with libx264.
 
 ```bash
-RENDER_DEVICE=OPTIX ./make_retriever.sh render   # NVIDIA GPU
-# Or RENDER_DEVICE=METAL on an Apple Silicon Mac.
-# Omit RENDER_DEVICE to use CPU; this may take substantial time.
+./make_retriever.sh render
 ```
 
-The optional render step requires ffmpeg. It uses independent frame directories
-keyed by the saved scene SHA-256 to avoid accidentally reusing a different
-film's frames. The output is `retriever_view.mp4`, intentionally silent. No
-sound or music is generated in either build or render. The original film's
-audio source is not altered.
+The launcher tries OptiX, Metal, CUDA, HIP and oneAPI in order, then CPU.
+Use `RENDER_DEVICE=METAL ./make_retriever.sh check` to test a particular
+backend and set the same variable on the render command. An unavailable
+explicit backend stops with an error. `RENDER_DEVICE=CPU` bypasses GPU
+detection. The launcher changes settings only for that Blender process.
+
+To continue after interruption, repeat **render** without rebuilding. Each
+saved scene has its own frame directory keyed by its file hash. The launcher
+checks PNG dimensions and the end marker, moves interrupted files to
+`.png.partial` and lets Blender skip the completed frames. A rebuild can
+change the hash. Avoid simultaneous renders of the same scene.
+
+The silent H.264 output uses 30 fps and 8-bit 4:2:0. Vertical writes
+`retriever_view_vertical.mp4` and landscape writes `retriever_view.mp4`.
+Preview adds `_preview` before the extension. Social and cinematic share an
+output filename for each orientation, so save a copy to keep both versions.
+
+### Tests
+
+```bash
+python3 -m unittest discover -s src -p 'test_retriever*.py' -v
+```
+
+These tests run without Blender on Python 3.11+. The branch workflow also
+builds and reopens scenes on Linux using the official Blender releases
+4.3.2 and 5.1.2. It never starts a frame render.
 
 ### Where to edit
 
+- `src/retriever_settings.py` holds the profiles and sample schedule.
+- `src/retriever_render.py` chooses a device and checks existing frames.
 - `src/retriever_motion.py` defines the route, stance and swing, ground
   heights, ball roll and pickup geometry. Keep ground heights in sync with
   the dimensions of the walk and garden in `src/retriever_assets.py`.
