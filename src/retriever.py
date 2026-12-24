@@ -14,6 +14,7 @@ import numpy as np
 from mathutils import Vector, Quaternion
 from retriever_assets import build_yard, ellipsoid, joint, pipe, surface
 from retriever_dog import dog
+from retriever_settings import Settings
 from retriever_motion import (CONTACT, FPS, FRAMES, GRIP, LEGS, PICK_HEIGHT,
                               PICK_PITCH, PICK_REACH, RADIUS, ROLL, foot, gait,
                               rolling_ball, route, smooth, window)
@@ -49,34 +50,40 @@ def key(o,frame,loc=None,quat=None,scale=None):
         o.scale=scale; o.keyframe_insert('scale',frame=frame)
 
 
-def setup():
+def setup(settings):
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete(use_global=False)
     sc = bpy.context.scene
     sc.frame_start, sc.frame_end = 0, FRAMES-1
     r = sc.render
     r.fps = FPS
-    scale = int(os.getenv('FILM_SCALE', '1'))
-    if scale not in (1, 2):
-        raise ValueError('Use FILM_SCALE=1 (1080p) or 2 (4K)')
-    r.resolution_x, r.resolution_y, r.resolution_percentage = 1920*scale, 1080*scale, 100
+    preset = settings.preset
+    r.resolution_x, r.resolution_y = settings.size
+    r.resolution_percentage = 100
+    r.pixel_aspect_x = r.pixel_aspect_y = 1.
     r.engine = 'CYCLES'
+    r.use_persistent_data = settings.persistent
+    sc['retriever_format'] = settings.layout
+    sc['retriever_quality'] = settings.quality
     c = sc.cycles
-    c.device = 'CPU'
-    c.samples = int(os.getenv('RETRIEVER_SAMPLES', '256'))
+    c.device = 'CPU'  # Choose a supported accelerator on the render host.
+    c.samples = settings.samples(CUTS[0][1])
     c.use_adaptive_sampling = True
-    c.adaptive_threshold = .008
-    c.adaptive_min_samples = min(32, c.samples)
+    c.adaptive_threshold = preset.threshold
+    c.adaptive_min_samples = min(preset.minimum, c.samples)
     c.use_denoising = True
     c.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
-    c.max_bounces, c.diffuse_bounces, c.glossy_bounces = 10, 4, 5
+    c.max_bounces, c.diffuse_bounces, c.glossy_bounces = preset.bounces
     c.transparent_max_bounces = 12
     c.sample_clamp_indirect = 8.
-    r.use_motion_blur = True
+    if settings.quality != 'cinematic':
+        c.caustics_reflective = c.caustics_refractive = False
+    r.use_motion_blur = settings.quality != 'preview'
     r.motion_blur_shutter = .38
     r.image_settings.file_format = 'PNG'
-    r.image_settings.color_depth = '16'
+    r.image_settings.color_depth = preset.depth
     r.image_settings.color_mode = 'RGB'
+    r.image_settings.compression = 15
     sc.view_settings.view_transform = 'AgX'
     # A single finite solar disc supplies the key, reflections and penumbra.
     # Low warm backlight through the maple, cool open sky under the jaw.
@@ -176,13 +183,32 @@ CUTS = [(0,'porch establishing',36), (112,'trot POV',19),
         (686,'return POV',19), (770,'homecoming',48)]
 
 
-def camera_rig(sc):
+# For 9:16, use a 36 mm tall film gate. The narrower width is 20.25 mm.
+# Lenses are chosen per shot, independently of the landscape composition.
+PORTRAIT_LENSES = {
+    'porch establishing': 30, 'trot POV': 16, 'pumpkin close': 31,
+    'ball POV': 16, 'pickup close': 36, 'tracking return': 22,
+    'return POV': 17, 'homecoming': 32,
+}
+
+
+def camera_rig(sc, settings):
     cams = {}
     for start, name, lens in CUTS:
         d = bpy.data.cameras.new(name)
-        d.lens, d.sensor_width = lens, 36
+        portrait = settings.layout == 'vertical'
+        d.sensor_fit = 'VERTICAL' if portrait else 'HORIZONTAL'
+        d.sensor_width = d.sensor_height = 36
+        d.lens = PORTRAIT_LENSES[name] if portrait else lens
+        # Neighboring keys keep the sample cap flat through the last frame
+        # of each shot, even when the other animated channels use linear keys.
+        if settings.override is None and settings.preset.motion != settings.preset.detail:
+            if start:
+                sc.cycles.keyframe_insert('samples', frame=start-1)
+            sc.cycles.samples = settings.samples(name)
+            sc.cycles.keyframe_insert('samples', frame=start)
         d.clip_start, d.clip_end = .012, 150.
-        d.dof.use_dof = True
+        d.dof.use_dof = settings.quality != 'preview'
         d.dof.aperture_blades = 9
         cam = bpy.data.objects.new(name, d)
         sc.collection.objects.link(cam)
@@ -250,6 +276,38 @@ def shoot(cams, f, body, yaw, head_pos, head_q, ball_pos):
         pos = Vector((-4.15+.91*u,-.62+.87*u,.61+.15*u))
         aim = center.lerp(head_pos,.54) + UP*.02
         focus, stop = eye, 4.
+    if cam.data.sensor_fit == 'VERTICAL':
+        # Compose in portrait at the source. Keep the muzzle and action off
+        # the right edge and leave room below for captions in the close-ups.
+        if f < 112:
+            pos = Vector((-2.68+.64*u, -1.79+.75*u, .95-.41*u))
+            aim = center.lerp(head_pos,.36) + UP*.07
+        elif f < 258:
+            aim = (eye + forward*1.84 - UP*.55).lerp(fruit+UP*.07,.93*w)
+        elif f < 377:
+            # Put the brow and pumpkin on opposite sides of their meeting point.
+            pos += Vector((.12,-.16,.05))
+            aim = head_pos.lerp(Vector((4.04,.60,.24)),.48) - UP*.025
+        elif f < 450:
+            turn = smooth(12.56,13.23,t)
+            aim = (eye + forward*1.7 - UP*.66).lerp(ball_pos+UP*.055,turn)
+            focus = focus.lerp(ball_pos,turn)
+        elif f < 525:
+            pos += Vector((.14,-.08,.075))
+            aim = head_pos.lerp(ball_pos,.58) - UP*.025
+        elif f < 686:
+            # Keep a three-quarter view on the return so the dog fits the
+            # narrow gate, even when a stride stretches the paws apart.
+            pos = center + Vector((-1.96+.85*u,-2.59-.35*u,.035+.20*u))
+            aim = center.lerp(head_pos,.18)
+        elif f < 770:
+            aim = (eye + forward*1.98-UP*.49).lerp(
+                Vector((-1.03,3.14,1.04)), .74*smooth(23.05,25.,t))
+        else:
+            pos += Vector((-.16,-.18,.075))
+            aim = head_pos.lerp(ball_pos,.30) - UP*.088
+        # A small constant optical shift reserves the right-hand UI margin.
+        cam.data.shift_x = .018
     rotation = (aim-pos).to_track_quat('-Z','Y')
     key(cam, f, pos, rotation)
     dof = cam.data.dof
@@ -398,14 +456,14 @@ def loose_leaves():
             key(o,start+i,loc,qz(yaw+side*(2.2*u+slide)) @ qy(.97*math.sin(math.tau*u)))
 
 
-def build():
-    sc = setup()
+def build(settings):
+    sc = setup(settings)
     build_yard()
     loose_leaves()
     print('Yard built', flush=True)
     rig = dog(LEGS)
     print('Dog rig built', flush=True)
-    performance(rig,ball_rig(),camera_rig(sc))
+    performance(rig,ball_rig(),camera_rig(sc,settings))
     # Key interpolation linear between consecutive frames; no overshoot in feet.
     # Blender 4.3+ legacy actions API; 5.x layered action fallback.
     for action in bpy.data.actions:
@@ -420,7 +478,47 @@ def build():
     return sc
 
 
-def verify(sc):
+def frame_bounds(sc, cam, point, radius):
+    """Conservative screen rectangle, using Blender's actual gate and shift."""
+    p = cam.matrix_world.inverted() @ point
+    assert -p.z-radius > cam.data.clip_start, (sc.frame_current, cam.name, p)
+    corners = cam.data.view_frame(scene=sc)
+    def interval(axis):
+        v = [corner[axis]/-corner.z for corner in corners]
+        lo, hi = min(v), max(v)
+        # Bound all eight corners of a camera-aligned box around the subject.
+        limits = [((p[axis]+dx)/(-p.z+dz)-lo)/(hi-lo)
+                  for dx in (-radius,radius) for dz in (-radius,radius)]
+        return min(limits), max(limits)
+    return (*interval(0), *interval(1))
+
+
+def check_composition(sc, cam, f, head, ball, portrait):
+    def inside(label, point, radius, safe=False):
+        bounds = frame_bounds(sc,cam,point,radius)
+        x0,x1,y0,y1 = bounds
+        left,right,bottom,top = (.07,.86,.18,.91) if safe else (.01,.99,.01,.99)
+        assert left <= x0 and x1 <= right and bottom <= y0 and y1 <= top, (
+            'framing',cam.name,f,label,bounds)
+    if not portrait:
+        if 450 <= f < 525:
+            inside('tennis ball',ball,RADIUS)
+        return
+    nose = head @ Vector((.293,0,-.028))
+    if f < 112 or 258 <= f < 377 or 450 <= f < 686 or f >= 770:
+        inside('nose',nose,.054,True)
+        inside('head',head.translation,.12)
+    if 258 <= f < 377:
+        inside('pumpkin',Vector((4.07,.6,.20)),.175)
+    if 397 <= f < 686 or f >= 770:
+        inside('tennis ball',ball,RADIUS,True)
+    if 225 <= f < 258:
+        inside('pumpkin rind',Vector((3.86,.6,.25)),.045,True)
+    if 746 <= f < 770:
+        inside('porch',Vector((-1.03,3.14,1.04)),.045)
+
+
+def verify(sc, settings):
     """Inspect evaluated transforms on every frame, without invoking Cycles."""
     assert sc.frame_end-sc.frame_start+1 == FRAMES and sc.render.fps == FPS
     assert len(sc.timeline_markers) == len(CUTS)
@@ -432,7 +530,13 @@ def verify(sc):
     head = objects['head pivot']
     ball = objects['lost tennis ball']
     last = None
-    worst = 0.
+    r = sc.render
+    assert (r.resolution_x,r.resolution_y) == settings.size
+    assert r.use_persistent_data == settings.persistent
+    assert r.use_motion_blur == (settings.quality != 'preview')
+    assert sc.cycles.use_denoising and sc.cycles.use_adaptive_sampling
+    caps = set()
+    framing_errors = {}
     for f in range(FRAMES):
         sc.frame_set(f)
         cam = sc.camera
@@ -453,17 +557,19 @@ def verify(sc):
             assert (p-last[0]).length < .0001, 'ball jumped at pickup'
             assert abs(q.dot(last[1])) > .99999, 'seam jumped at pickup'
         last = (p,q)
-        # Bound the ball in normalized camera coordinates through the close-up.
-        if 450 <= f < 525:
-            local = cam.matrix_world.inverted() @ p
-            assert local.z < -cam.data.clip_start
-            half_width = -local.z*cam.data.sensor_width/(2*cam.data.lens)
-            edge = max(abs(local.x)+RADIUS, (abs(local.y)+RADIUS)*16/9)/half_width
-            worst = max(worst,edge)
-            assert edge < 1., ('ball clipped by frame', f, edge)
+        assert sc.cycles.samples == settings.samples(cam.name), (f,cam.name,sc.cycles.samples)
+        caps.add(sc.cycles.samples)
+        try:
+            check_composition(sc,cam,f,head.matrix_world,p,settings.layout == 'vertical')
+        except AssertionError as exc:
+            framing_errors.setdefault(cam.name, []).append(str(exc))
+    for shot, errors in framing_errors.items():
+        print(shot, len(errors), 'first:', errors[0], 'last:', errors[-1], flush=True)
+    assert not framing_errors, list(framing_errors)
     sc.frame_set(0)
     print(f'Checked {strand_count:,} strands, {len(sc.objects)} objects, '
-          f'{len(CUTS)} shots and {FRAMES} frames. Pickup framing extent {worst:.3f}. '
+          f'{len(CUTS)} shots and {FRAMES} frames. {settings.layout} {settings.quality} '
+          f'{r.resolution_x}x{r.resolution_y} caps {sorted(caps)}. '
           'No render.',flush=True)
 
 
@@ -474,7 +580,9 @@ def main():
     a=ap.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
     if not a.build_only:
         ap.error('Use --build-only to construct the film. Rendering is a separate explicit command.')
-    sc=build(); verify(sc)
+    settings = Settings.read(os.environ)
+    sc = build(settings)
+    verify(sc, settings)
     a.output.parent.mkdir(parents=True,exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(a.output.resolve()))
 
