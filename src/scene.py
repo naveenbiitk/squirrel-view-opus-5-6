@@ -10,7 +10,7 @@ def flat(x): return [o for q in (x if isinstance(x, (list, tuple)) else [x]) for
 class Film:
     def __init__(s, spp=16, gpu=True):
         for o in list(bpy.data.objects): bpy.data.objects.remove(o, do_unlink=True)          # Blender's start-up cube, lamp and camera
-        s.sc = sc = device(spp, gpu=gpu); sc.render.fps = FPS; sc.frame_start = 0; sc.frame_end = NF - 1; stage.light(); s.S = stage.build_set(); s.cam = s.S['cam']; s.snow = s.S['snow']; s.D = decor.build_decor(); decor.snow_lanterns()      # the bulbs buried in the snow of rail and shrubs make it glow
+        s.sc = sc = device(spp, gpu=gpu); sc.render.fps = FPS; sc.frame_start = 0; sc.frame_end = NF - 1; s.S = stage.build_set(); s.cam = s.S['cam']; s.snow = s.S['snow']; s.D = decor.build_decor(); decor.snow_lanterns()      # the bulbs buried in the snow of rail and shrubs make it glow
         for o in bpy.data.objects: o.cycles.use_motion_blur = False
         sc.cycles_curves.shape = 'RIBBONS'; sc.cycles_curves.subdivisions = 2; s.P = {1: Limb(1), -1: Limb(-1)}; drive_camera(s.cam)
         for p in s.P.values(): p.sweep(F3, [[pose(p.n, i, j) for j in range(3)] for i in range(NF)], drive, quats)
