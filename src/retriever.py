@@ -82,7 +82,8 @@ def setup():
     # Low warm backlight through the maple, cool open sky under the jaw.
     world = bpy.data.worlds.new('October afternoon')
     sc.world = world
-    world.use_nodes = True
+    if bpy.app.version < (5, 0, 0):
+        world.use_nodes = True
     nt = world.node_tree
     bg = nt.nodes.get('Background')
     sky = nt.nodes.new('ShaderNodeTexSky')
@@ -94,9 +95,12 @@ def setup():
     sky.sun_size = math.radians(.65)
     sky.sun_intensity = .85
     sky.sun_disc = True
-    sky.altitude = .18
+    sky.altitude = 180.
     sky.air_density = 1.
-    sky.dust_density = 1.45
+    if hasattr(sky, 'aerosol_density'):
+        sky.aerosol_density = 1.45
+    else:
+        sky.dust_density = 1.45
     nt.links.new(sky.outputs[0], bg.inputs[0])
     bg.inputs['Strength'].default_value = .24
     return sc
@@ -339,9 +343,65 @@ def performance(rig, ball, cams):
         shoot(cams,f,body,yaw,head_pos,head_q,ball_pos)
 
 
+def loose_leaves():
+    """A leaf catches the dog's eye. Later two paw strikes kick up litter."""
+    from bl import mesh, obj
+    from retriever_motion import ground
+
+    leaf = surface('loose sugar maple',(.73,.18,.016),(.36,.055,.008),.63,52,.0005)
+    vein = surface('maple ribs',(.55,.21,.038),(.29,.072,.012),.8,93,.0002)
+    # Pointed lobes and a shallow fold along the midrib, in metres.
+    half = [(-.043,0),(-.046,.022),(-.029,.017),(-.034,.043),
+            (-.018,.035),(-.009,.054),(-.002,.03),(.016,.044),
+            (.011,.015),(.037,.021),(.03,.009),(.062,0)]
+    outline = half + [(x,-y) for x,y in reversed(half[1:-1])]
+    pts = [(x,y,.002+.13*abs(y)+.003*math.sin(99*x)) for x,y in outline]
+    pts.append((-.013,0,.001))
+    faces = [(len(outline),(i+1)%len(outline),i) for i in range(len(outline))]
+    blade = mesh('folded maple leaf',pts,faces,mat=leaf,smooth=False)
+
+    def maple(name):
+        o = obj(blade,name)
+        pipe('petiole',[(-.078,.006,.003),(-.043,0,.005),pts[-1],(.054,0,.002)],
+             [.0006,.001,.0008,.00016],vein,o,sides=6)
+        for i in (3,5,7,-3,-5,-7):
+            pipe('leaf vein',[pts[-1],pts[i]],[.00053,.00009],vein,o,sides=5)
+        return o
+
+    # Drift into the opening shot, then tip onto the lawn and come to rest.
+    o = maple('first falling leaf')
+    for f in range(100):
+        t = f/FPS
+        u = min(1., t/2.91)
+        flutter = math.sin(t*8.9)
+        damp = 1-smooth(.84,1.,u)
+        p = (-2.99+2.08*u+.19*flutter*damp, -.72+1.81*u+.14*math.sin(t*5.8)*damp,
+             .021+2.76*(1-u)+.031*flutter*damp)
+        key(o,f,p,qz(8.3*u+1.2*math.sin(4*t)*damp) @ qy(.75*flutter*damp) @ qx(.42*math.cos(11*t)*damp))
+
+    for event,leg in ((19.72,LEGS[0]),(21.52,LEGS[1])):
+        # Use the actual lift-off frame, including the turn and stance width.
+        start = next(f for f in range(round(event*FPS),round((event+.7)*FPS))
+                     if foot((f-1)/FPS,leg)[-1] and not foot(f/FPS,leg)[-1])
+        x,y,_,yaw,_,_ = foot((start-1)/FPS,leg)
+        side = math.copysign(1.,leg[2])
+        p = Vector((x,y,0)) + qz(yaw) @ Vector((.069,.071*side,0))
+        travel = qz(yaw) @ Vector((-.205,.175*side,0))
+        o = maple('leaf flicked by '+leg[0])
+        for i in range(19):
+            dt = min(i/FPS, .30)
+            u = dt/.30
+            slide = .09*(1-(1-(i-9)/9)**2) if i>9 else 0.
+            loc = p + travel*(1.35*u-.35*u*u+slide)
+            # Short ballistic hop, then friction on the turf.
+            loc.z = .018+ground(loc.x,loc.y)+4.905*dt*(.30-dt)
+            key(o,start+i,loc,qz(yaw+side*(2.2*u+slide)) @ qy(.97*math.sin(math.tau*u)))
+
+
 def build():
     sc = setup()
     build_yard()
+    loose_leaves()
     print('Yard built', flush=True)
     rig = dog(LEGS)
     print('Dog rig built', flush=True)
