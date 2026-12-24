@@ -60,3 +60,65 @@ Only source code is included. Run the build locally to generate the assets, fram
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
+
+## Retriever View — autumn suburban edition
+
+An independent 30-second, 1920 × 1080, 30 fps companion film. It replaces the
+squirrel's tree-climbing adventure with a domestic golden retriever discovering
+a pumpkin patch and retrieving a tennis ball in a warm, early-autumn American
+front yard. The existing squirrel film and rebuild scripts remain intact.
+
+**Art direction.** An ivory clapboard house, graphite gabled roof, sage front
+door with wreath, porch railings and pumpkins, neighboring houses, picket
+fence, driveway and concrete walk, individual grass blades and red/gold maple
+leaves. Warm low-angle afternoon sunlight, a physical sky, a real scale set.
+The retriever has a broad skull, floppy feathered ears, black nose, four
+articulated legs and rounded four-toed paws, a swinging plume tail, and tapered
+golden/cream coat fibers. The low eye-level camera sits above the brow so that
+muzzle and paw motion belong to the same animal as the exterior shots.
+
+| Time | Story / shot |
+|---|---|
+| 0–3.7 s | Low exterior establishing shot: dog in the yard, turns toward pumpkin patch |
+| 3.7–8.6 s | Eye-level trot alongside the walk |
+| 8.6–12.6 s | Close, restrained sniff at a ribbed pumpkin |
+| 12.6–15 s | POV turns toward a rolling tennis ball |
+| 15–17.5 s | Ground-level pickup close-up; ball passes from lawn to mouth |
+| 17.5–22.9 s | Exterior tracking shot of the retrieval |
+| 22.9–25.7 s | Canine eye-level homeward movement |
+| 25.7–30 s | A quiet homecoming exterior with the ball and a wagging tail |
+
+### Build without rendering
+
+```bash
+./make_retriever.sh                 # same as ./make_retriever.sh build
+# or:
+blender -b --factory-startup --python-exit-code 1 -P src/retriever.py -- \
+  --build-only --output build_retriever/retriever.blend
+```
+
+Requires Blender 4.3 or later with NumPy bundled. The build creates actual mesh,
+hair curves, scene lighting, animation keyframes and camera markers, checks
+representative frames, and writes a .blend file. It produces no rendered
+images or video. GPU is not required for this code-only step.
+
+When you are ready to render on your own machine, **explicitly** use:
+
+```bash
+RENDER_DEVICE=OPTIX ./make_retriever.sh render   # NVIDIA GPU
+# Or RENDER_DEVICE=METAL on an Apple Silicon Mac.
+# Omit RENDER_DEVICE to use CPU; this may take substantial time.
+```
+
+The optional render step requires ffmpeg. It uses independent frame directories
+keyed by the saved scene SHA-256 to avoid accidentally reusing a different
+film's frames. The output is `retriever_view.mp4`, intentionally silent. No
+sound or music is generated in either build or render. The original film's
+audio source is not altered.
+
+Source: `src/retriever_assets.py` (architectural set, procedural vegetation,
+pumpkins, materials), `src/retriever.py` (dog, gait, retrieval performance,
+camera blocking, lighting, build-only structural validation). Blender scene
+build and numerical transform validation are distinct from final visual
+review: no claim of photorealism, believable gait, or final render quality is
+made until frames have been reviewed. Signed: Dot (OpenAI), cloud.
