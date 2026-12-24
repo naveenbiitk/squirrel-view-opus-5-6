@@ -65,6 +65,7 @@ def setup(settings):
     r.use_persistent_data = settings.persistent
     sc['retriever_format'] = settings.layout
     sc['retriever_quality'] = settings.quality
+    sc['retriever_caps'] = [settings.samples(name) for _,name,_ in CUTS]
     c = sc.cycles
     c.device = 'CPU'  # Choose a supported accelerator on the render host.
     c.samples = settings.samples(CUTS[0][1])
@@ -186,7 +187,7 @@ CUTS = [(0,'porch establishing',36), (112,'trot POV',19),
 # For 9:16, use a 36 mm tall film gate. The narrower width is 20.25 mm.
 # Lenses are chosen per shot, independently of the landscape composition.
 PORTRAIT_LENSES = {
-    'porch establishing': 30, 'trot POV': 16, 'pumpkin close': 31,
+    'porch establishing': 30, 'trot POV': 16, 'pumpkin close': 23,
     'ball POV': 16, 'pickup close': 36, 'tracking return': 22,
     'return POV': 17, 'homecoming': 32,
 }
@@ -287,7 +288,7 @@ def shoot(cams, f, body, yaw, head_pos, head_q, ball_pos):
         elif f < 377:
             # Put the brow and pumpkin on opposite sides of their meeting point.
             pos += Vector((.12,-.16,.05))
-            aim = head_pos.lerp(Vector((4.04,.60,.24)),.48) - UP*.025
+            aim = head_pos.lerp(Vector((4.04,.60,.24)),.52) - UP*.025
         elif f < 450:
             turn = smooth(12.56,13.23,t)
             aim = (eye + forward*1.7 - UP*.66).lerp(ball_pos+UP*.055,turn)
@@ -509,7 +510,7 @@ def check_composition(sc, cam, f, head, ball, portrait):
         inside('nose',nose,.054,True)
         inside('head',head.translation,.12)
     if 258 <= f < 377:
-        inside('pumpkin',Vector((4.07,.6,.20)),.175)
+        inside('pumpkin',Vector((4.07,.6,.20)),.268)
     if 397 <= f < 686 or f >= 770:
         inside('tennis ball',ball,RADIUS,True)
     if 225 <= f < 258:
