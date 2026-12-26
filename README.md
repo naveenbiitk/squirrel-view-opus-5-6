@@ -90,7 +90,7 @@ muzzle and paw motion belong to the same animal as the exterior shots.
 
 ### Build and check without rendering
 
-Use Blender 4.3 or 5.1 with bundled NumPy. Set `BLENDER` to the executable
+Use Blender 5.1 with its bundled NumPy. Set `BLENDER` to the executable
 path if it is outside your PATH. From the repository root, run
 
 ```bash
