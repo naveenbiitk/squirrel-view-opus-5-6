@@ -14,12 +14,12 @@ import numpy as np
 from mathutils import Vector, Quaternion
 from retriever_assets import build_yard, ellipsoid, joint, pipe, surface
 from retriever_camera import (CUTS, FORWARD, LEFT, UP, active_camera, camera_rig,
-                              key, qx, qy, qz, shoot)
+                              check_motion, key, qx, qy, qz, shoot)
 from retriever_dog import dog
 from retriever_settings import Settings
-from retriever_motion import (CONTACT, FPS, FRAMES, GRIP, LEGS, PICK_HEIGHT,
-                              PICK_PITCH, PICK_REACH, RADIUS, ROLL, foot, gait,
-                              rolling_ball, route, smooth, window)
+from retriever_motion import (CONTACT, FPS, FRAMES, GRIP, LEGS, NECK, NECK_REST,
+                              PICK_LEAN, PICK_PITCH, RADIUS, ROLL, carriage, foot, glide,
+                              rolling_ball, route, smooth, swing, trunk, window)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -120,30 +120,51 @@ def ball_rig():
     return ball
 
 
-def pose_leg(frame, index, bones, body, rotation, stride, amp):
+# Humerus and forearm, femur and shank.
+BONES = (.214, .267), (.219, .213)
+
+
+def pose_leg(frame, index, bones, body, rotation, stride, amp, lean, bow):
     """Work in the dog's sagittal plane, allowing lateral reach in a turn."""
     upper, lower, pastern, paw = bones
     leg = LEGS[index]
     _, x, y, z, offset = leg
     px, py, pz, yaw, toe, _ = foot(frame/FPS, leg)
     front = index < 2
+    side = math.copysign(1., y)
     ankle = Vector((px, py, pz))
+    give = 0.
     # Shoulder blade slides on the ribs. A rear hock extends back beyond the stifle.
     reach = math.sin(math.tau*(stride+offset-.05))*amp
-    socket = body + rotation @ Vector((x+(.028 if front else .012)*reach, y, z))
+    x += (.028 if front else .012)*reach
+    if front:
+        # In a bow the ribs sink between the blades and the points of the
+        # shoulders part around them. The pastern gives under the load.
+        y += side*.016*bow
+        z += .020*bow
+        give = .07*bow
+    x, z = trunk((x, z), lean)
+    socket = body + rotation @ Vector((x, y, z))
     axis = rotation @ FORWARD
-    hock = ankle + qz(yaw) @ qy(-toe*.7) @ Vector(
+    hock = ankle + qz(yaw) @ qy(-toe*.7-give) @ Vector(
         (-.022, 0, .086) if front else (-.062, 0, .139))
     # Intersect the two bone-length spheres. Use a forward pole for the
     # stifle, a rear-facing one for the elbow, even as the animal turns.
     line = hock - socket
     dist = line.length
     line.normalize()
+    a, b = BONES[index//2]
+    # At full stretch the blade or the pelvis gives the last millimetres.
+    slack = dist - math.sqrt(a*a-.0004) - math.sqrt(b*b-.0004)
+    if slack > 0:
+        socket += line*slack
+        dist -= slack
+    if front:
+        # Deep flexion turns the elbows out, clear of the brisket.
+        axis = -axis + rotation @ LEFT*(side*.38*bow)
     pole = (axis - line*axis.dot(line)).normalized()
-    a, b = (.214, .267) if front else (.219, .213)
     along = (a*a-b*b+dist*dist)/(2*dist)
-    bend = math.sqrt(max(.0004, a*a-along*along))
-    mid = socket + line*along + pole*(bend if not front else -bend)
+    mid = socket + line*along + pole*math.sqrt(a*a-along*along)
     for bone, top, bottom in ((upper,socket,mid), (lower,mid,hock), (pastern,hock,ankle)):
         vec = top-bottom
         # A minimal swing on the local up axis avoids a twisting fur seam.
@@ -163,67 +184,57 @@ def performance(rig, ball, cams):
     grip_q = qz(route(CONTACT)[2]) @ qy(PICK_PITCH)
     # Record the final orientation relative to the mouth so the seam cannot pop.
     hold = grip_q.inverted() @ Quaternion(spin_axis,rolling_ball(CONTACT)[1])
+    takes = []
     for f in range(FRAMES):
         t = f/FPS
         x,y,yaw = route(t)
-        stride, amp = gait(t)
+        pose = carriage(t)
+        stride, amp, breath = pose.stride, pose.amp, pose.breath
+        attentive, settle, lean = pose.attentive, pose.settle, pose.lean
         phase = math.tau*stride
-        sniff = window(8.72,9.59,11.53,12.55,t)
-        pick = smooth(15.47,CONTACT,t)*(1-smooth(CONTACT,17.68,t))
-        settle = smooth(26.65,28.52,t)
-        attentive = window(1.35,2.34,2.83,3.72,t)
-        # Two pairs of short nasal draws with different amplitude, followed by a look up.
-        draw = sum(a*math.exp(-((t-b)/.104)**2) for a,b in
-                   ((.9,9.8),(1.,10.17),(.64,10.77),(.51,11.04)))
-        breath = math.sin(3.24*t+.19*math.sin(t))
-        bob = .013*amp*math.sin(2*phase-.39)
-        shift = .012*amp*math.sin(phase+.3)
-        root_z = bob+.0038*breath-.019*sniff-.047*pick
         facing = qz(yaw)
-        body = Vector((x,y,root_z)) + facing @ (LEFT*shift)
-        key(root,f,body,facing)
-        # Look towards movement before the shoulders rotate. No procedural
-        # offsets at grip closure: the pickup has a single solved pose.
-        lead = route(t+.27)[2]-yaw
-        search = window(12.5,13.95,15.48,16.83,t)
-        head_yaw = (lead+.19*attentive+.047*sniff*math.sin(5.3*t)
-                    +.13*search+.029*math.sin(2.25*t))*(1-pick)
-        tilt = (.15*attentive+.13*window(27.31,28.08,28.84,29.59,t)
-                +.028*amp*math.sin(phase-.55))*(1-pick)
-        pitch = (.105+.028*breath+.024*amp*math.sin(2*phase-.92)
-                 +.535*sniff+.025*draw+.47*search-.17*settle)
-        pitch += (PICK_PITCH-pitch)*pick
+        # Level reference between the feet. The trunk leans about the hips above it.
+        body = Vector((x,y,pose.rise)) + facing @ (LEFT*pose.sway)
+        pitch_q = qy(lean[0])
+        ox,oz = trunk((0.,0.),lean)
+        origin = Vector((ox,0,oz))
+        key(root,f,body + facing @ origin,facing @ pitch_q)
+        head_yaw, pitch, tilt = pose.look
         local_q = qz(head_yaw) @ qy(pitch) @ qx(tilt)
-        hp = Vector((.373+.011*sniff+.009*draw, .036*math.sin(head_yaw),
-                     .746-.282*sniff-.007*draw+.014*settle-.086*search-.55*bob))
-        hp = hp.lerp(Vector((PICK_REACH,0,PICK_HEIGHT-root_z)), pick)
-        key(head,f,hp,local_q)
+        hp = Vector(pose.head)
+        # The head and neck hang on the leaning trunk, so undo its lean.
+        level = pitch_q.inverted()
+        mount = level @ (hp-origin)
+        key(head,f,mount,level @ local_q)
         for lid in lids:
             lid.value = blink(t)
             lid.keyframe_insert('value',frame=f)
         opening = .043+.023*(1+math.sin(10.3*t))*amp
-        opening *= 1-.9*sniff
-        opening += (.414-opening)*smooth(15.59,16.71,t)
-        opening -= .094*smooth(16.71,CONTACT,t)
+        opening *= 1-.9*pose.sniff[1]
+        # The jaws part on the way down and close on the ball in the last frames.
+        opening += (.44-opening)*glide(16.12,16.72,t)
+        opening -= .12*smooth(16.76,CONTACT,t)
         key(jaw,f,quat=qy(opening))
-        base = Vector((.224,0,.542))
-        delta = hp-base
+        base = Vector((NECK[0],0,NECK[1]))
+        delta = mount-base
         collar_pitch = math.atan2(delta.x,delta.z)
         neck_q = qy(collar_pitch) @ qx(-math.asin(delta.y/delta.length))
-        key(neck,f,(base+hp)*.5,neck_q,(1,1,(delta.length+.149)/.42))
-        key(tag,f,quat=qy(-collar_pitch+.18*amp*math.sin(2*phase-.35)) @
+        key(neck,f,(base+mount)*.5,neck_q,(1,1,(delta.length+.149)/.42))
+        drag = swing(t)
+        key(tag,f,quat=qy(-collar_pitch-lean[0]+.7*drag+.18*amp*math.sin(2*phase-.35)) @
             qx(.17*amp*math.sin(phase-.25)+.031*breath))
         for j,ear in enumerate(ears):
             side = 2*j-1
             flick = .22*window(1.78+.09*j,1.92+.09*j,1.98+.09*j,2.18+.09*j,t)
             spread = .115+flick+.098*amp*(1+math.sin(2*phase-.9+.37*j))
-            key(ear,f,quat=qx(side*spread) @ qy(-.66*pitch+.112*amp*math.sin(phase+.48*j)))
+            key(ear,f,quat=qx(side*spread) @ qy(-.66*pitch+drag+.112*amp*math.sin(phase+.48*j)))
         wag_phase = 6.5*t+.58*math.sin(2.1*t)
-        energy = .19+.29*attentive+.14*amp+.24*settle+.15*sniff
+        energy = .19+.29*attentive+.14*amp+.24*settle+.15*pose.sniff[1]+.16*pose.pick[1]
         key(tail,f,quat=qz(energy*math.sin(wag_phase)) @ qy(-.19+.18*amp+.20*settle+.08*breath))
         key(tailtip,f,quat=qz(.72*energy*math.sin(wag_phase-.92)) @ qy(.14*math.sin(wag_phase-.65)))
+        flex = lean[0]/PICK_LEAN[0]
         for i,bones in enumerate(legs):
-            pose_leg(f,i,bones,body,facing,stride,amp)
+            pose_leg(f,i,bones,body,facing,stride,amp,lean,flex)
         head_pos = body + facing @ hp
         head_q = facing @ local_q
         if t < CONTACT:
@@ -233,7 +244,8 @@ def performance(rig, ball, cams):
             ball_pos = head_pos + head_q @ Vector(GRIP)
             ball_q = head_q @ hold
         key(ball,f,ball_pos,ball_q)
-        shoot(cams,f,body,yaw,head_pos,head_q,ball_pos)
+        takes.append((body,yaw,head_pos,head_q,ball_pos))
+    shoot(cams,takes)
 
 
 def loose_leaves():
@@ -353,6 +365,24 @@ def check_composition(sc, cam, f, head, ball, portrait):
         inside('porch',Vector((-1.03,3.14,1.04)),.045)
 
 
+def check_anatomy(f, objects):
+    """Bones keep their length, the neck does not telescope, a bow clears the ground."""
+    for i,(name,*_) in enumerate(LEGS):
+        for part,length in zip((' proximal muscle',' shank'),BONES[i//2]):
+            size = objects[name+part].matrix_world.to_scale().z
+            assert abs(size-length) < .0002, ('stretched bone',f,name+part,size)
+    root = objects['Retriever body root'].matrix_world @ Vector((NECK[0],0,NECK[1]))
+    neck = (objects['head pivot'].matrix_world.translation-root).length/NECK_REST
+    assert .88 < neck < 1.12, ('neck length',f,neck)
+    for name,least in (('mandible',.015),('lower lip',.015),('nose',.015),('thorax and hips',.12)):
+        o = objects[name]
+        points = np.empty(3*len(o.data.vertices))
+        o.data.vertices.foreach_get('co',points)
+        up = np.array(o.matrix_world)[2]
+        low = (points.reshape(-1,3) @ up[:3]).min()+up[3]
+        assert low > least, ('too close to the ground',f,name,low)
+
+
 def verify(sc, settings):
     """Inspect evaluated transforms on every frame, without invoking Cycles."""
     assert sc.frame_end-sc.frame_start+1 == FRAMES and sc.render.fps == FPS
@@ -372,15 +402,18 @@ def verify(sc, settings):
     assert sc.cycles.use_denoising and sc.cycles.use_adaptive_sampling
     caps = set()
     framing_errors = {}
+    views = []
     for f in range(FRAMES):
         sc.frame_set(f)
         cam = sc.camera
         assert cam is not None and cam.name == active_camera(f), f
         assert np.all(np.isfinite(cam.matrix_world)) and cam.data.dof.focus_distance > .07, f
+        views.append([np.array(cam.matrix_world),cam.data.dof.focus_distance,np.array(head.matrix_world)])
         for leg in LEGS:
             p = objects[leg[0]+' paw anchor'].matrix_world.translation
             expected = Vector(foot(f/FPS, leg)[:3])
             assert (p-expected).length < .0001, (f,leg[0],p,expected)
+        check_anatomy(f,objects)
         p = ball.matrix_world.translation.copy()
         q = ball.matrix_world.to_quaternion()
         assert p.z >= RADIUS-.0001, (f,p.z)
@@ -400,6 +433,8 @@ def verify(sc, settings):
             framing_errors.setdefault(cam.name, []).append(str(exc))
     for shot, errors in framing_errors.items():
         print(shot, len(errors), 'first:', errors[0], 'last:', errors[-1], flush=True)
+    skull = objects['cranium and nasal bridge'].data.vertices
+    check_motion({name: objects[name] for _,name,_ in CUTS}, views, np.array([v.co for v in skull]))
     assert not framing_errors, list(framing_errors)
     sc.frame_set(0)
     print(f'Checked {strand_count:,} strands, {len(sc.objects)} objects, '

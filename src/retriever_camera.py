@@ -3,8 +3,9 @@ Also the small transform helpers the performance shares with it."""
 import math
 
 import bpy
+import numpy as np
 from mathutils import Vector, Quaternion
-from retriever_motion import FPS, route, smooth
+from retriever_motion import FPS, FRAMES, smooth
 
 UP = Vector((0, 0, 1))
 FORWARD = Vector((1, 0, 0))
@@ -38,7 +39,7 @@ def key(o,frame,loc=None,quat=None,scale=None):
 
 CUTS = [(0,'porch establishing',36), (112,'trot POV',19),
         (258,'pumpkin close',52), (377,'ball POV',18),
-        (450,'pickup close',46), (525,'tracking return',39),
+        (450,'pickup close',40), (525,'tracking return',39),
         (686,'return POV',19), (770,'homecoming',48)]
 
 
@@ -49,6 +50,14 @@ PORTRAIT_LENSES = {
     'ball POV': 16, 'pickup close': 36, 'tracking return': 22,
     'return POV': 17, 'homecoming': 32,
 }
+
+
+# How closely the cameras follow the dog, in Hz (see steady). Its stride bounces
+# the body at 4 Hz and sways it at 2 Hz, a breath takes two seconds.
+OPERATOR = .45  # A dolly and a patient operator: about a third of a second.
+POV_SEAT = 1.3  # The brow. Looser, and the lens meets the coat at a start or stop.
+POV_GAZE = .9   # The dog's own gaze is quick, but its horizon as still as a real one's.
+LIFE = .15      # Share of the head's bounce left in its point of view.
 
 
 def camera_rig(sc, settings):
@@ -81,96 +90,236 @@ def active_camera(f):
     return next(n for k,n,_ in reversed(CUTS) if f >= k)
 
 
-def shoot(cams, f, body, yaw, head_pos, head_q, ball_pos):
-    """Physical camera positions, independent optical focus and aiming points."""
-    t = f/FPS
-    cam = cams[active_camera(f)]
-    center = body + UP*.48
-    nose = head_pos + head_q @ Vector((.327,0,-.026))
-    eye = head_pos + head_q @ Vector((.145,0,.097))
-    if cam.name.endswith('POV'):
-        pos = eye
-        # Keep horizon stable. Anticipate the next turn with the gaze.
-        future = route(t+.22)[2]
-        forward = qz(.65*yaw+.35*future) @ FORWARD
-        aim = eye + forward*2.1 - UP*.73
-        focus = aim
-        stop = 8.
-        if f < 258:
-            # A gentle rack onto the rind as it fills the lower frame.
-            fruit = Vector((3.88,.6,.25))
-            w = smooth(6.55,8.41,t)
-            aim = aim.lerp(fruit+UP*.14, .84*w)
-            focus = focus.lerp(fruit, w)
-        elif f < 450:
-            # Follow the actual rolling ball, then cut before the steep dive.
-            w = smooth(12.57,13.43,t)
-            aim = aim.lerp(ball_pos+UP*.10, w)
-            focus = focus.lerp(ball_pos, w)
+def shots():
+    """Name and frames of every shot."""
+    ends = [start for start,_,_ in CUTS[1:]] + [FRAMES]
+    return [(name, np.arange(start,end)) for (start,name,_),end in zip(CUTS,ends)]
+
+
+def steady(track, cutoff):
+    """The calmest path through a shot that still follows `track` (frames first).
+
+    Least squares, trading distance from the track against acceleration. This
+    is a low-pass without delay: a swing at `cutoff` Hz is halved, at twice
+    that it is down to 1/17 and at eight times to 1/4000, while travel at
+    constant speed passes untouched. It only sees the frames it is given, so
+    nothing leaks across a cut.
+    """
+    n = len(track)
+    bend = np.diff(np.eye(n), 2, axis=0)
+    weight = (2*math.sin(math.pi*cutoff/FPS))**-4
+    return np.linalg.solve(np.eye(n)+weight*bend.T@bend, track)
+
+
+def mix(a, b, w):
+    return a+(b-a)*w
+
+
+def bearing(v):
+    """Heading and elevation of each direction, continuous over the shot."""
+    x,y,z = v.T
+    return np.stack((np.unwrap(np.arctan2(y,x)), np.arctan2(z,np.hypot(x,y))), 1)
+
+
+def compose(name, portrait, t, yaw, lead, body, head, nose, eye, ball):
+    """Blocking of one shot: camera position, viewing angles, focus point, f-stop.
+
+    Works on the raw performance. shoot() takes the bounce out of it.
+    """
+    def ramp(a, b):
+        return np.array([[smooth(a,b,s)] for s in t])
+
+    def at(*p):
+        return np.array(p)
+
+    def turn(look, to, w):
+        """From one pair of viewing angles to another, the short way round."""
+        delta = to-look
+        delta[:,0] = (delta[:,0]+math.pi) % math.tau - math.pi
+        return look+delta*w
+
+    center = body + at(0,0,.48)
+    if name.endswith('POV'):
+        # Anticipate the next turn with the gaze.
+        heading = .65*yaw+.35*lead
+        reach, drop = {'trot POV': (1.84,.55), 'ball POV': (1.7,.66),
+                       'return POV': (1.98,.49)}[name] if portrait else (2.1,.73)
+        look = np.stack((heading, np.full(len(t),-math.atan2(drop,reach))), 1)
+        ahead = eye + np.stack((np.cos(heading),np.sin(heading),0*t), 1)*2.1 - at(0,0,.73)
+        if name == 'trot POV':
+            # A gentle rack onto the rind as it fills the lower frame, and a
+            # slow tilt. Centring it would end in a dive onto the muzzle.
+            fruit = at(3.88,.6,.25)
+            down = bearing(fruit-eye)
+            down[:,1] = -.77 if portrait else -.60
+            look = turn(look, down, ramp(6.8,8.5))
+            focus = mix(ahead, fruit, ramp(6.55,8.41))
+        elif name == 'ball POV':
+            # Already turning at the cut. Follow the actual rolling ball, and
+            # let it come down the frame before the head has to dip after it.
+            w = ramp(12.3,13.5)
+            down = bearing(ball-eye)
+            down[:,1] = np.minimum(look[:,1], down[:,1]+.37)
+            look = turn(look, down, w)
+            focus = mix(ahead, ball, w)
         else:
-            aim = aim.lerp(Vector((-.78,3.15,.92)), .67*smooth(23.2,25.,t))
-    elif f < 112:
-        u = smooth(0,4,t)
-        pos = Vector((-3.85+.74*u, -1.65+.58*u, 1.14-.49*u))
-        aim = center + Vector((.48,0,.18))
-        focus, stop = head_pos, 4.
-    elif f < 377:
-        u = smooth(8.35,12.9,t)
-        pos = Vector((3.21+.48*u,-1.12+.28*u,.48-.21*u))
-        aim = Vector((3.74,.6,.39)).lerp(nose, .29)
-        focus, stop = nose.lerp(Vector((3.82,.59,.23)), .33), 5.6
-    elif f < 525:
-        u = smooth(15.,16.94,t)
-        pos = Vector((4.98-.64*u,-1.90+.26*u,.38-.23*u))
-        aim = nose.lerp(ball_pos,.51) + UP*(.03+.055*u)
-        focus, stop = nose.lerp(ball_pos, .68), 6.3
-    elif f < 686:
-        # Track on the street side, avoiding a whip around the turning dog.
-        u = smooth(17.5,22.8,t)
-        pos = center + Vector((-1.62+1.94*u,-2.35-.44*u,.14+.24*u))
-        aim = center.lerp(head_pos,.27)
-        focus, stop = head_pos, 4.5
-    else:
-        u = smooth(25.6,30.,t)
-        pos = Vector((-4.15+.91*u,-.62+.87*u,.61+.15*u))
-        aim = center.lerp(head_pos,.54) + UP*.02
-        focus, stop = eye, 4.
-    if cam.data.sensor_fit == 'VERTICAL':
-        # Compose in portrait at the source. Keep the muzzle and action off
-        # the right edge and leave room below for captions in the close-ups.
-        if f < 112:
-            pos = Vector((-2.68+.64*u, -1.79+.75*u, .95-.41*u))
-            aim = center.lerp(head_pos,.36) + UP*.07
-        elif f < 258:
-            aim = (eye + forward*1.84 - UP*.55).lerp(fruit+UP*.07,.93*w)
-        elif f < 377:
+            porch, share = (at(-1.03,3.14,1.04),.74) if portrait else (at(-.78,3.15,.92),.67)
+            w = share*ramp(23.05 if portrait else 23.2,25.)
+            look = turn(look, bearing(porch-eye), w)
+            focus = ahead
+        return eye, look, focus, 8.
+    if name == 'porch establishing':
+        u = ramp(0,4)
+        if portrait:
+            pos = at(-2.68,-1.79,.95) + u*at(.64,.75,-.41)
+            aim = mix(center,head,.36) + at(0,0,.07)
+        else:
+            pos = at(-3.85,-1.65,1.14) + u*at(.74,.58,-.49)
+            aim = center + at(.48,0,.18)
+        focus, stop = head, 4.
+    elif name == 'pumpkin close':
+        u = ramp(8.35,12.9)
+        pos = at(3.21,-1.12,.48) + u*at(.48,.28,-.21)
+        aim = mix(at(3.74,.6,.39), nose, .29)
+        if portrait:
             # Put the brow and pumpkin on opposite sides of their meeting point.
-            pos += Vector((.12,-.16,.05))
-            aim = head_pos.lerp(Vector((4.04,.60,.24)),.52) - UP*.025
-        elif f < 450:
-            turn = smooth(12.56,13.23,t)
-            aim = (eye + forward*1.7 - UP*.66).lerp(ball_pos+UP*.055,turn)
-            focus = focus.lerp(ball_pos,turn)
-        elif f < 525:
-            pos += Vector((.14,-.08,.075))
-            aim = head_pos.lerp(ball_pos,.58) - UP*.025
-        elif f < 686:
+            pos = pos + at(.12,-.16,.05)
+            aim = mix(head, at(4.04,.60,.24), .52) - at(0,0,.025)
+        focus, stop = mix(nose, at(3.82,.59,.23), .33), 5.6
+    elif name == 'pickup close':
+        u = ramp(15.,16.94)
+        pos = at(4.98,-1.90,.38) + u*at(-.64,.26,-.23)
+        aim = mix(nose,ball,.51) + at(0,0,.03) + u*at(0,0,.055)
+        if portrait:
+            pos = pos + at(.14,-.08,.075)
+            aim = mix(head,ball,.58) - at(0,0,.025)
+        # Let the head do part of the lift inside the frame.
+        aim[:,2] = mix(aim[:,2], .28, .35 if portrait else .2)
+        focus, stop = mix(nose,ball,.68), 6.3
+    elif name == 'tracking return':
+        # Track on the street side, avoiding a whip around the turning dog.
+        u = ramp(17.5,22.8)
+        pos = center + at(-1.62,-2.35,.14) + u*at(1.94,-.44,.24)
+        aim = mix(center,head,.27)
+        if portrait:
             # Keep a three-quarter view on the return so the dog fits the
             # narrow gate, even when a stride stretches the paws apart.
-            pos = center + Vector((-1.96+.85*u,-2.59-.35*u,.035+.20*u))
-            aim = center.lerp(head_pos,.18)
-        elif f < 770:
-            aim = (eye + forward*1.98-UP*.49).lerp(
-                Vector((-1.03,3.14,1.04)), .74*smooth(23.05,25.,t))
+            pos = center + at(-1.96,-2.59,.035) + u*at(.85,-.35,.20)
+            aim = mix(center,head,.18)
+        focus, stop = head, 4.5
+    else:
+        u = ramp(25.6,30.)
+        pos = at(-4.15,-.62,.61) + u*at(.91,.87,.15)
+        aim = mix(center,head,.54) + at(0,0,.02)
+        if portrait:
+            pos = pos + at(-.16,-.18,.075)
+            aim = mix(head,ball,.30) - at(0,0,.088)
+        focus, stop = eye, 4.
+    return pos, bearing(aim-pos), focus, stop
+
+
+def shoot(cams, takes):
+    """Solve and key every camera, once the whole performance is known.
+
+    takes: one (body, yaw, head_pos, head_q, ball_pos) per film frame, all in
+    world space: location of the body root, heading in radians, location and
+    orientation of the head pivot, centre of the ball. The cameras follow
+    whatever these tracks do and assume nothing else about the animation.
+
+    The dog may bounce, the frame may not. So the camera's own path and its
+    viewing angles both go through steady(), shot by shot.
+    """
+    body, yaw, head, tilt, ball = zip(*takes)
+    nose = [p + q @ Vector((.327,0,-.026)) for p,q in zip(head,tilt)]
+    eye = [p + q @ Vector((.155,0,.100)) for p,q in zip(head,tilt)]
+    body, head, nose, eye, ball = (np.array(p) for p in (body,head,nose,eye,ball))
+    yaw = np.unwrap(yaw)
+    lead = yaw[np.minimum(np.arange(FRAMES)+round(.22*FPS), FRAMES-1)]
+    for name, frames in shots():
+        cam = cams[name]
+        portrait = cam.data.sensor_fit == 'VERTICAL'
+        pos, look, focus, stop = compose(name, portrait, frames/FPS, *(
+            p[frames] for p in (yaw,lead,body,head,nose,eye,ball)))
+        if name.endswith('POV'):
+            pos = mix(steady(pos,POV_SEAT), pos, LIFE)
+            look = steady(look, POV_GAZE)
         else:
-            pos += Vector((-.16,-.18,.075))
-            aim = head_pos.lerp(ball_pos,.30) - UP*.088
+            pos, look = steady(pos,OPERATOR), steady(look,OPERATOR)
+        heading, pitch = look.T
+        axis = np.stack((np.cos(heading)*np.cos(pitch), np.sin(heading)*np.cos(pitch),
+                         np.sin(pitch)), 1)
+        # Focus distance is measured down the optical axis, even off-centre.
+        depth = steady(((focus-pos)*axis).sum(axis=1), POV_GAZE)
+        # Run on for one frame beyond both cuts, so motion blur is whole there.
+        move = np.column_stack((pos,axis,depth))
+        move = np.vstack((2*move[0]-move[1], move, 2*move[-1]-move[-2]))
+        dof = cam.data.dof
+        dof.aperture_fstop = stop
         # A small constant optical shift reserves the right-hand UI margin.
-        cam.data.shift_x = .018
-    rotation = (aim-pos).to_track_quat('-Z','Y')
-    key(cam, f, pos, rotation)
-    dof = cam.data.dof
-    # Focus distance is measured down the optical axis, even off-centre.
-    dof.focus_distance = max(.08,(focus-pos).dot((aim-pos).normalized()))
-    dof.aperture_fstop = stop
-    dof.keyframe_insert('focus_distance', frame=f)
+        cam.data.shift_x = .018 if portrait else 0.
+        for f, m in enumerate(move.tolist(), int(frames[0])-1):
+            key(cam, f, m[:3], Vector(m[3:6]).to_track_quat('-Z','Y'))
+            dof.focus_distance = max(.08,m[6])
+            dof.keyframe_insert('focus_distance', frame=f)
+
+
+# What the eye notices, at 1080p, whatever the build's resolution. Hung on the
+# bouncing dog, the cameras scored up to 29 px of bounce, 9.5 mm/frame^2 of
+# shake and 85 px/frame of tilt. In exterior shots nothing but the operator
+# moves the frame; the dog's own eyes may ride a trace of its gait.
+#                bounce px, jolt px/f^2, shake mm/f^2, swing deg/f^2
+LIMITS = {'exterior': (.5, 1.2, 1.3, .06), 'POV': (1.8, 2.2, 3.4, .30)}
+TILT = 26.        # px/frame up or down; the lawn passing below a POV takes 15
+RACK = 3.5        # mm/frame^2 of focus pull
+CLEARANCE = .026  # from the lens to the skin: near clip, coat and some air
+
+
+def check_motion(cams, views, skin):
+    """Follow fixed points of the yard through the picture, in every shot.
+
+    views: camera matrix, focus distance and head matrix of every film frame,
+    as Blender evaluates them. skin: vertices of the skull in the head's space.
+    """
+    half = 9
+    offsets = np.arange(-half,half+1)
+    # Local quadratic over .6 s. What it cannot follow is faster than about
+    # 2 Hz: the sway of the stride by half, its bounce at 4 Hz in full.
+    calm = np.linalg.pinv(np.vander(offsets,3))[2]
+    wrong = []
+    for name, frames in shots():
+        lens = cams[name].data.lens/36*1920
+        matrix, focus, head = (np.array([views[f][k] for f in frames]) for k in range(3))
+        pos, right, up, axis = matrix[:,:3,3], matrix[:,:3,0], matrix[:,:3,1], -matrix[:,:3,2]
+        level = axis*[1,1,0]
+        level /= np.linalg.norm(level,axis=1)[:,None]
+        picture = []
+        for reach, height in ((2.,0.), (12.,None)):
+            # The lawn two metres ahead, and the houses. Each point is tracked
+            # from one frame to the next, then handed over: a POV passes it.
+            fixed = pos+reach*level
+            if height is not None:
+                fixed[:,2] = height
+            def see(k, points):
+                v = points-pos[k]
+                return lens*(v*up[k]).sum(axis=1)/(v*axis[k]).sum(axis=1)
+            speed = see(slice(1,None),fixed[:-1]) - see(slice(None,-1),fixed[:-1])
+            path = np.cumsum(np.r_[0.,speed])
+            bounce = path[half:-half]-np.convolve(path,calm,'valid')
+            picture.append((np.ptp(bounce), abs(np.diff(speed)).max(), abs(speed).max()))
+        bounce, jolt, tilt = np.max(picture,axis=0)
+        shake = np.linalg.norm(np.diff(pos,2,axis=0),axis=1).max()*1000
+        swing = math.degrees(np.linalg.norm(np.diff(axis,2,axis=0),axis=1).max())
+        rack = abs(np.diff(focus,2)).max()*1000
+        found = [bounce,jolt,shake,swing,tilt,rack]
+        pov = name.endswith('POV')
+        limits = [*LIMITS['POV' if pov else 'exterior'],TILT,RACK]
+        print(f'{name:19s} bounce {bounce:5.2f} px, jolt {jolt:5.2f} px/f2, shake {shake:5.2f} mm/f2, '
+              f'swing {swing:6.3f} deg/f2, tilt {tilt:5.1f} px/f, focus {rack:5.2f} mm/f2', flush=True)
+        if not all(a <= b for a,b in zip(found,limits)):
+            wrong.append((name,found,limits))
+        assert abs(right[:,2]).max() < 1e-4, (name,'horizon')
+        if pov:
+            lens_in_head = [np.linalg.solve(h,[*p,1.])[:3] for h,p in zip(head,pos)]
+            gap = min(np.linalg.norm(skin-p,axis=1).min() for p in lens_in_head)
+            assert gap > CLEARANCE, (name,'lens in the coat',gap)
+    assert not wrong, ('camera motion',wrong)
