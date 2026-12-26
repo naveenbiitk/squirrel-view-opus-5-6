@@ -1,9 +1,10 @@
 """No images, Blender or third-party packages needed for these checks."""
 import math
 import unittest
-from retriever_motion import (CONTACT, FPS, FRAMES, LEGS, PICK_HEIGHT, PICK_POINT,
-                              GRIP, PICK_PITCH, RADIUS, anchor, foot, ground,
-                              rolling_ball, route)
+from retriever_motion import (CONTACT, FPS, FRAMES, HIPS, LEGS, NECK, NECK_REST, PICK_HEIGHT,
+                              PICK_POINT, GRIP, PICK_PITCH, PICK_REACH, RADIUS, SKULL, anchor,
+                              beats, bow, carriage, foot, ground, rolling_ball, route, skull,
+                              swing, trunk)
 
 
 class Motion(unittest.TestCase):
@@ -42,6 +43,56 @@ class Motion(unittest.TestCase):
             new, angle = rolling_ball(f/FPS)
             self.assertAlmostEqual(math.dist(old, new), RADIUS*(angle-theta))
             old, theta = new, angle
+
+    def test_grip_pose(self):
+        # The ball is solved from this pose, so nothing may be added to it.
+        pose = carriage(CONTACT)
+        self.assertEqual(pose.pick, (1., 1., 1.))
+        for value, exact in zip((*pose.head[:2], pose.head[2]+pose.rise, *pose.look),
+                                (PICK_REACH, 0., PICK_HEIGHT, 0., PICK_PITCH, 0.)):
+            self.assertAlmostEqual(value, exact, 9)
+
+    def test_neck(self):
+        # It swings and bends. It must not telescope, least of all in a bow.
+        for f in range(2*FRAMES):
+            pose = carriage(f/FPS/2)
+            x, z = trunk(NECK, pose.lean)
+            size = math.dist(pose.head, (x, 0., z))/NECK_REST
+            self.assertGreater(size, .88, f/2)
+            self.assertLess(size, 1.12, f/2)
+
+    def test_bow(self):
+        lean = bow(CONTACT)[0]
+        # The forehand goes down, the rump does not.
+        self.assertGreater(NECK[1]-trunk(NECK, lean)[1], .08)
+        self.assertLess(abs(HIPS[1]-trunk(HIPS, lean)[1]), .02)
+        self.assertGreaterEqual(trunk((-.55, .60), lean)[1], .60)
+        # The head leads on the way down, the shoulders on the way up.
+        for t in (9.2, 12., 16.2, 17.4):
+            trunk_share, neck_share, _ = map(sum, zip(*beats(t)))
+            self.assertGreater(neck_share, trunk_share+.05, t)
+
+    def test_bow_is_smooth(self):
+        def pose(f):
+            lean, neck = bow(f/FPS)[:2]
+            return (*trunk((.236, .726), lean), *skull(lean, neck))
+        for f in range(FRAMES):
+            a, b, c = map(pose, (f-1, f, f+1))
+            for i, limit in ((0, .0016), (2, .0052)):  # 1.4 and 4.7 m/s2
+                bend = math.hypot(*(a[j]-2*b[j]+c[j] for j in (i, i+1)))
+                self.assertLess(bend, limit, (f, i))
+
+    def test_gait_has_no_bow(self):
+        for f in range(FRAMES):
+            t = f/FPS
+            if 8.7 < t < 12.56 or 15.5 < t < 17.96:
+                continue
+            lean, neck, sniff, pick = bow(t)
+            self.assertEqual(lean, (0., 0., 0.), f)
+            self.assertEqual(sniff+pick, (0.,)*6, f)
+            if t < 8.7 or t > 18.5:
+                self.assertAlmostEqual(math.dist(skull(lean, neck), SKULL), 0.)
+                self.assertEqual(swing(t), 0., f)
 
 
 if __name__ == '__main__':

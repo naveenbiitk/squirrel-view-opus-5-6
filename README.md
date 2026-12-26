@@ -90,7 +90,7 @@ muzzle and paw motion belong to the same animal as the exterior shots.
 
 ### Build and check without rendering
 
-Use Blender 4.3 or 5.1 with bundled NumPy. Set `BLENDER` to the executable
+Use Blender 5.1 with its bundled NumPy. Set `BLENDER` to the executable
 path if it is outside your PATH. From the repository root, run
 
 ```bash
@@ -105,6 +105,15 @@ images. The build evaluates all 900 frames, checking foot placement, camera
 cuts, grip continuity and the projected positions of the main subjects.
 Portrait uses eight separately framed cameras. The close-up checks reserve
 space beside and below the nose and ball for interface overlays.
+
+The dog bounces at every step; the picture must not. The cameras are solved
+after the performance, one whole shot at a time, along the smoothest path that
+still follows the dog. The POV shots keep 15 percent of the head's bounce.
+The build follows fixed points of the lawn and the houses through each shot
+and prints how far they jump, in pixels at 1080p. It stops if the bounce above
+about 2 Hz passes 0.5 px in an exterior shot or 1.8 px in a POV shot, if a
+camera or its focus jerks, if a tilt passes 26 px per frame, or if a POV lens
+comes within 26 mm of the dog's skin.
 
 ### Choose a target at build time
 
@@ -158,7 +167,19 @@ checks PNG dimensions and the end marker, moves interrupted files to
 `.png.partial` and lets Blender skip the completed frames. A rebuild can
 change the hash. Avoid simultaneous renders of the same scene.
 
-The silent H.264 output uses 30 fps and 8-bit 4:2:0. Vertical writes
+The film gets quiet background music and a caption in each shot: a short fall
+saying about what the dog is up to ("Pumpkin spice? Smells nice."). The music is
+an original fingerpicked tune computed by `src/retriever_audio.py` (plucked
+strings, a whistle, a pad; no samples and no existing song), mixed low (peak
+0.22 of full scale; change `LEVEL` there). The captions are listed in
+`src/retriever_captions.py` with their times; Blender draws each once in its
+built-in font and ffmpeg fades them over the frames, above the part of the
+screen that Shorts and Reels cover. The same text is written next to the film
+as `.srt`. `MUSIC=0` and `CAPTIONS=0` on the render command leave either out;
+a finished render can be re-encoded with different captions or music by
+repeating **render**, which reuses the frames.
+
+The H.264 output uses 30 fps and 8-bit 4:2:0, with AAC sound. Vertical writes
 `retriever_view_vertical.mp4` and landscape writes `retriever_view.mp4`.
 Preview adds `_preview` before the extension. Social and cinematic share an
 output filename for each orientation, so save a copy to keep both versions.
@@ -178,12 +199,16 @@ builds and reopens scenes on Linux using the official Blender releases
 - `src/retriever_settings.py` holds the profiles and sample schedule.
 - `src/retriever_render.py` chooses a device and checks existing frames.
 - `src/retriever_motion.py` defines the route, stance and swing, ground
-  heights, ball roll and pickup geometry. Keep ground heights in sync with
+  heights, ball roll and pickup geometry, and both bows: how far the trunk
+  leans about the hips (`SNIFF_LEAN`, `PICK_LEAN`) and when the trunk, neck
+  and head each move (`beats`). Keep ground heights in sync with
   the dimensions of the walk and garden in `src/retriever_assets.py`.
 - `src/retriever_dog.py` constructs the body from connected cross sections,
   samples hair roots by surface area and adds eyelids, paws, collar and tag.
-- `src/retriever.py` solves the leg joints, bakes the acting and eight
-  cameras, configures Cycles and validates the resulting scene.
+- `src/retriever_camera.py` holds the cuts, lenses and blocking of the eight
+  cameras, how closely they follow the dog, and the limits on their motion.
+- `src/retriever.py` solves the leg joints, bakes the acting, configures
+  Cycles and validates the resulting scene.
 - `src/retriever_assets.py` builds the house, patch, trees and turf.
 
 For visual review later, inspect frames 305 (nose and rind), 508 (grip),

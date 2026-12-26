@@ -51,8 +51,21 @@ PY
     printf -v image '%s/f%04d.png' "$frames" "$i"
     [[ -s "$image" ]] || { echo "Missing frame $image" >&2; exit 1; }
   done
-  ffmpeg -y -framerate 30 -start_number 0 -i "$frames/f%04d.png" \
-    -frames:v 900 -an -vf 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p' \
+  # Music (MUSIC=0 leaves the film silent) and captions (CAPTIONS=0 leaves them out). Both are made by Blender's own Python.
+  inputs=(-framerate 30 -start_number 0 -i "$frames/f%04d.png"); graph='[0:v]null[v]'; out='[v]'; audio=(-an); next=1
+  if [[ "${MUSIC:-1}" != 0 ]]; then
+    "$BLENDER" -b --factory-startup --python-exit-code 1 -P "$ROOT/src/retriever_audio.py" -- "$frames/music.wav"
+    inputs+=(-i "$frames/music.wav"); audio=(-map 1:a -c:a aac -b:a 192k -ar 48000); next=2
+  fi
+  if [[ "${CAPTIONS:-1}" != 0 ]]; then
+    read -r width height < <(python3 -c "import struct,sys; f=open(sys.argv[1],'rb'); f.seek(16); print(*struct.unpack('>II', f.read(8)))" "$frames/f0000.png")
+    "$BLENDER" -b --factory-startup --python-exit-code 1 -P "$ROOT/src/retriever_captions.py" -- "$frames" "$width" "$height"
+    { read -r graph; read -r out; } < <(python3 "$ROOT/src/retriever_captions.py" "$next")
+    for image in "$frames"/caption_[0-9]*.png; do inputs+=(-loop 1 -framerate 30 -t 30 -i "$image"); done
+    cp "$frames/captions.srt" "$ROOT/retriever_view$suffix.srt"
+  fi
+  ffmpeg -y "${inputs[@]}" -filter_complex "$graph;${out}scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[film]" \
+    -map '[film]' "${audio[@]}" -frames:v 900 -t 30 -r 30 \
     -colorspace bt709 -color_primaries bt709 -color_trc iec61966-2-1 \
     -c:v libx264 -preset "$preset" -crf 15 -movflags +faststart "$ROOT/retriever_view$suffix.mp4"
 else
