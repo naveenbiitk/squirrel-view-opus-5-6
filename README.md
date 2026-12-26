@@ -167,7 +167,19 @@ checks PNG dimensions and the end marker, moves interrupted files to
 `.png.partial` and lets Blender skip the completed frames. A rebuild can
 change the hash. Avoid simultaneous renders of the same scene.
 
-The silent H.264 output uses 30 fps and 8-bit 4:2:0. Vertical writes
+The film gets quiet background music and a caption in each shot: a short fall
+saying about what the dog is up to ("Pumpkin spice? Smells nice."). The music is
+an original fingerpicked tune computed by `src/retriever_audio.py` (plucked
+strings, a whistle, a pad; no samples and no existing song), mixed low (peak
+0.22 of full scale; change `LEVEL` there). The captions are listed in
+`src/retriever_captions.py` with their times; Blender draws each once in its
+built-in font and ffmpeg fades them over the frames, above the part of the
+screen that Shorts and Reels cover. The same text is written next to the film
+as `.srt`. `MUSIC=0` and `CAPTIONS=0` on the render command leave either out;
+a finished render can be re-encoded with different captions or music by
+repeating **render**, which reuses the frames.
+
+The H.264 output uses 30 fps and 8-bit 4:2:0, with AAC sound. Vertical writes
 `retriever_view_vertical.mp4` and landscape writes `retriever_view.mp4`.
 Preview adds `_preview` before the extension. Social and cinematic share an
 output filename for each orientation, so save a copy to keep both versions.
